@@ -184,6 +184,9 @@ function formatSSNInput(value){const d=cleanSSN(value); if(!d)return ''; if(d.le
 function maskSSN(value){const d=cleanSSN(value); return d.length>=4 ? `***-**-${d.slice(-4)}` : '***-**-****';}
 function vehicleAssetOptions(){return state.assets.filter(a=>String(assetCategory(a)).toLowerCase().includes('veh') || String(assetName(a)).toLowerCase().includes('veh'))}
 
+function invoiceClientName(inv){
+  return String(inv.clientName||'').trim() || clientBy(inv.clientId).name || '';
+}
 function invoicePaid(inv){const id=typeof inv==='string'?inv:inv?.id;return state.payments.filter(p=>p.invoiceId===id).reduce((t,p)=>t+Number(p.amount||0),0);}
 function invoicePaymentMethods(inv){const id=typeof inv==='string'?inv:inv?.id;return [...new Set(state.payments.filter(p=>p.invoiceId===id).map(p=>String(p.method||'').trim()).filter(Boolean))];}
 function invoicePaymentTerms(inv,fallback='Pago según acuerdo.'){const methods=invoicePaymentMethods(inv);if(!methods.length)return fallback;return `${methods.length>1?'Métodos de pago':'Método de pago'}: ${methods.join(', ')}.`;}
@@ -593,7 +596,8 @@ function globalSearchResults(q){
   state.clients.forEach(x=>hit(x.name,x.phone,x.email,x.city,x.tags)&&rows.push({type:'Cliente',title:x.name,meta:[x.phone,x.city].filter(Boolean).join(' · '),view:'clients'}));
   state.services.forEach(x=>hit(x.clientName,serviceTitle(x),x.assetName,x.status)&&rows.push({type:'Servicio',title:`${x.clientName} · ${serviceTitle(x)}`,meta:[x.date,money(serviceAmount(x))].join(' · '),view:'services'}));
   state.quotes.forEach(x=>hit(x.number,x.clientName,x.title,quoteStatus(x))&&rows.push({type:'Cotización',title:`${x.number} · ${x.clientName}`,meta:`${quoteStatus(x)} · ${money(quoteTotals(x).total)}`,view:'quotes'}));
-  state.invoices.forEach(x=>hit(x.number,x.clientName,x.serviceTitle,invoiceStatus(x))&&rows.push({type:'Factura',title:`${x.number} · ${x.clientName}`,meta:`${invoiceStatus(x)} · ${money(invoiceBalance(x))}`,view:'billing'}));
+  const invoiceTokens=v66NormalizeSearch(term).split(' ').filter(Boolean);
+  state.invoices.forEach(x=>invoiceTokens.length&&invoiceMatchesSearch(x,term,invoiceTokens)&&rows.push({type:'Factura',title:`${x.number} · ${invoiceClientName(x)}`,meta:`${invoiceStatus(x)} · ${money(invoiceBalance(x))}`,view:'billing'}));
   state.assets.forEach(x=>hit(assetName(x),x.clientName,assetCategory(x),assetLocation(x),assetStatus(x))&&rows.push({type:'Activo',title:assetName(x),meta:[x.clientName,assetStatus(x)].filter(Boolean).join(' · '),view:'assets'}));
   state.team.forEach(x=>hit(x.name,x.role,x.phone,x.email,x.personalId,cleanSSN(x.ssn).slice(-4))&&rows.push({type:'Empleado',title:x.name,meta:[x.role,x.status,maskSSN(x.ssn)].filter(Boolean).join(' · '),view:'team'}));
   state.suppliers.forEach(x=>hit(x.name,x.phone,x.email,x.category)&&rows.push({type:'Suplidor',title:x.name,meta:[x.category,money(supplierBalance(x.id))].join(' · '),view:'suppliers'}));
@@ -2395,6 +2399,13 @@ function editInvoiceRecord(id){
   const paid=creating?0:invoicePaid(inv);
   const totals=invoiceTotals(inv);
   const items=creating?[{description:'',qty:1,price:''}]:(Array.isArray(inv.items)&&inv.items.length)?inv.items:[{description:inv.serviceTitle||'Servicio',qty:1,price:totals.subtotal||inv.total||0}];
+  const originalClientId=inv.clientId||'';
+  const originalClientName=creating?'':invoiceClientName(inv);
+  const clientOptions=state.clients.map(client=>({value:client.id,label:client.name}));
+  if(!clientOptions.some(option=>option.value===originalClientId)){
+    clientOptions.unshift({value:originalClientId,label:originalClientName||'Sin cliente vinculado'});
+  }
+  const originalTitle=[inv.serviceTitle,inv.serviceType,inv.invoiceType].map(value=>String(value||'').trim()).find(Boolean)||'';
   m.querySelector('.edit-head .pill').textContent=creating?'Facturación':'Editar';
   $('editTitle').textContent=creating?'Nueva factura':`Editar factura ${inv.number||''}`;
   const saveButton=$('editSave');
@@ -2404,8 +2415,8 @@ function editInvoiceRecord(id){
      ${input('Número de factura','edit_invoice_number','text',inv.number||'')}
     ${input('Fecha','edit_invoice_date','date',inv.date||today())}
     ${input('Vencimiento','edit_invoice_dueDate','date',inv.dueDate||'')}
-    ${editSelectHtml('Cliente','edit_invoice_clientId',[{value:'',label:'Selecciona un cliente'},...state.clients.map(x=>({value:x.id,label:x.name}))],inv.clientId||'')}
-    ${input('Título de la factura','edit_invoice_serviceTitle','text',inv.serviceTitle||inv.serviceType||'','wide')}
+    ${select('Cliente','edit_invoice_clientId',clientOptions,originalClientId)}
+    ${input('Título de la factura','edit_invoice_serviceTitle','text',originalTitle,'wide')}
     <div class="wide"><div class="invoice-edit-head"><label>Partidas de la factura</label><button id="edit_addInvoiceLine" type="button" class="ghost">+ Añadir partida</button></div><div id="editInvoiceItemsBox" class="service-lines">${invoiceEditorItemsHtml(items)}</div></div>
     ${input('IVU %','edit_invoice_taxPercent','number',Number(inv.taxPercent??profile().tax??0))}
     ${input('Subtotal','edit_invoice_subtotal','number',totals.subtotal,'','readonly')}
@@ -2420,8 +2431,9 @@ function editInvoiceRecord(id){
   const save=async()=>{
     if(editing.savingInvoice)return;
     try{
+      const selectedClientId=$('edit_invoice_clientId').value;
       const {client,date,dueDate}=creating?readNewInvoiceCustomer():{
-        client:clientBy($('edit_invoice_clientId').value),
+        client:clientBy(selectedClientId),
         date:$('edit_invoice_date').value,
         dueDate:$('edit_invoice_dueDate').value
       };
@@ -2436,9 +2448,14 @@ function editInvoiceRecord(id){
       const status=creating?'Pendiente':unchangedAmounts || ['Cancelada','Borrador'].includes(inv.status)
         ? inv.status||'Pendiente' : (total<=paid?'Pagada':paid>0?'Parcial':'Pendiente');
       const title=creating?newItems[0].description:$('edit_invoice_serviceTitle').value.trim();
+      const clientChanged=creating||selectedClientId!==originalClientId;
+      const selectedName=String(client.name||'').trim();
+      if(clientChanged && (!client.id||!selectedName))throw new Error('Selecciona un cliente válido.');
       const payload={
-        date,dueDate,clientId:client.id||'',clientName:client.name||'',
-        serviceTitle:title,
+        date,dueDate,
+        ...(clientChanged ? {clientId:client.id,clientName:selectedName} : {}),
+        ...(!clientChanged && !String(inv.clientName||'').trim() && selectedName ? {clientName:selectedName} : {}),
+        ...(creating || (title && title!==originalTitle) ? {serviceTitle:title} : {}),
         items:newItems,subtotal,discount,ivu,tax:ivu,taxPercent,total,status,
         notes:$('edit_invoice_notes').value,terms:$('edit_invoice_terms').value
       };
@@ -2635,7 +2652,7 @@ function previewInvoice(id){rememberPreviewOrigin();
   state.previewDocument={type:'invoice',id};
   const inv=state.invoices.find(x=>x.id===id);if(!inv)return;const c=clientBy(inv.clientId),totals=invoiceTotals(inv),bal=invoiceBalance(inv),paid=invoicePaid(inv),status=invoiceStatus(inv);
   const items=inv.items&&inv.items.length?inv.items:[{description:inv.serviceTitle||'Servicio',qty:1,price:totals.subtotal}];
-  const html=businessDocumentHtml({label:'FACTURA',number:inv.number,date:niceDate(inv.date),validLabel:'Vence',validDate:inv.dueDate?niceDate(inv.dueDate):'—',status,clientName:inv.clientName,client:c,items,totals,paid,balance:bal,notes:inv.notes||'Gracias por confiar en nuestros servicios.',terms:invoicePaymentTerms(inv,inv.terms||inv.conditions||'Pago a través del método acordado.')});
+  const html=businessDocumentHtml({label:'FACTURA',number:inv.number,date:niceDate(inv.date),validLabel:'Vence',validDate:inv.dueDate?niceDate(inv.dueDate):'—',status,clientName:invoiceClientName(inv),client:c,items,totals,paid,balance:bal,notes:inv.notes||'Gracias por confiar en nuestros servicios.',terms:invoicePaymentTerms(inv,inv.terms||inv.conditions||'Pago a través del método acordado.')});
   state.previewHtml=html;state.sharedPreviewHtml=html;$('reportPreview').innerHTML=html;closeReportWorkspace();show('reports');
 }
 function previewQuote(id){rememberPreviewOrigin();
@@ -3185,6 +3202,7 @@ function v66SearchText(row,module){
   if(Array.isArray(row.fields)) base.push(row.fields.map(f=>typeof f==='object'?Object.values(f).join(' '):f).join(' '));
   if(Array.isArray(row.items)) base.push(row.items.map(i=>[i.description,i.desc,i.name,i.qty,i.price,i.total].join(' ')).join(' '));
   if(row.route) base.push([row.route.origin,row.route.destination,row.route.miles].join(' '));
+  if(module==='billing') base.push(clientBy(row.clientId).name,row.invoiceType);
   base.push(v66Status(row,module));
   const raw=base.map(safe).join(' ');
   return v66NormalizeSearch(raw)+' '+raw.replace(/\D/g,'');
@@ -3217,15 +3235,26 @@ function historyNewestFirst(a,b){
 }
 function sortedHistory(rows){return [...(rows||[])].sort(historyNewestFirst);}
 
+function invoiceMatchesSearch(inv,query,tokens){
+  if(!tokens.length) return true;
+  const digits=query.replace(/\D/g,'');
+  if(digits && /^[\d\s-]+$/.test(query) && String(inv.number||'').replace(/\D/g,'').includes(digits)) return true;
+  const hay=v66SearchText(inv,'billing');
+  return tokens.every(token=>hay.includes(token));
+}
 function v66ApplyModuleFilter(rows,module){
   const f=v66Filter(module);
   const q=v66NormalizeSearch(f.q||'');
   const digits=String(f.q||'').replace(/\D/g,'');
   const tokens=q.split(/\s+/).filter(Boolean);
   return (HISTORY_MODULES.has(module)?sortedHistory(rows):[...(rows||[])]).filter(row=>{
-    const hay=v66SearchText(row,module);
-    if(tokens.length && !tokens.every(token=>hay.includes(token))) return false;
-    if(digits.length>=3 && !hay.includes(digits)) return false;
+    if(module==='billing'){
+      if(!invoiceMatchesSearch(row,f.q,tokens)) return false;
+    }else{
+      const hay=v66SearchText(row,module);
+      if(tokens.length && !tokens.every(token=>hay.includes(token))) return false;
+      if(digits.length>=3 && !hay.includes(digits)) return false;
+    }
     const d=v66DateValue(row,module);
     if(f.from && (!d || d<f.from)) return false;
     if(f.to && (!d || d>f.to)) return false;
@@ -3336,7 +3365,7 @@ function v66RenderBilling(){
   const rows=v66ApplyModuleFilter(base,'billing');
   box.innerHTML=v66Toolbar('billing','Buscar facturas','Cliente, número de factura, servicio, estado, fecha, balance...',base,{dates:true,status:true})+
     `<div class="module-filter-chips"><button type="button" onclick="clearBillingFilter()">Todas</button><button type="button" onclick="openBilling('receivable','')">Por cobrar</button><button type="button" onclick="openBilling('overdue','')">Vencidas</button><button type="button" onclick="openBilling('pending','')">Pendientes</button><button type="button" onclick="openBilling('partial','')">Parciales</button><button type="button" onclick="openBilling('paid','')">Pagadas</button></div>`+
-    table(['Fecha','Número','Cliente','Servicio','Estado','Total','Pagado','Balance','Acción'],rows.map(inv=>`<tr><td>${esc(inv.date||'')}<br><span class="muted">Vence: ${esc(inv.dueDate||'')}</span></td><td><b>${esc(inv.number||'')}</b><br><small class="muted">${inv.printedAt ? 'Impresa' : 'Sin impresión registrada'}</small></td><td>${esc(inv.clientName||'')}</td><td>${esc(inv.serviceTitle||inv.serviceType||'')}</td><td>${statusChip(invoiceStatus(inv))}</td><td>${money(inv.total)}</td><td>${money(invoicePaid(inv.id))}</td><td><b>${money(invoiceBalance(inv))}</b></td><td><div class="actions"><button data-preview-invoice="${inv.id}" type="button">Ver</button><button data-dup-invoice="${inv.id}" type="button">Duplicar</button>${action('invoices',inv.id)}</div></td></tr>`));
+    table(['Fecha','Número','Cliente','Servicio','Estado','Total','Pagado','Balance','Acción'],rows.map(inv=>`<tr><td>${esc(inv.date||'')}<br><span class="muted">Vence: ${esc(inv.dueDate||'')}</span></td><td><b>${esc(inv.number||'')}</b><br><small class="muted">${inv.printedAt ? 'Impresa' : 'Sin impresión registrada'}</small></td><td>${esc(invoiceClientName(inv))}</td><td>${esc(inv.serviceTitle||inv.serviceType||inv.invoiceType||'')}</td><td>${statusChip(invoiceStatus(inv))}</td><td>${money(inv.total)}</td><td>${money(invoicePaid(inv.id))}</td><td><b>${money(invoiceBalance(inv))}</b></td><td><div class="actions"><button data-preview-invoice="${inv.id}" type="button">Ver</button><button data-dup-invoice="${inv.id}" type="button">Duplicar</button>${action('invoices',inv.id)}</div></td></tr>`));
   v66BindToolbar('billing');
 }
 

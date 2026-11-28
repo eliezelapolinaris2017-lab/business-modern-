@@ -270,7 +270,17 @@ function renderAll(){return viewMemory.preserve(()=>renderAllContent());}
 function renderAllContent(){ renderServices(); renderSelects(); renderDashboard(); renderInvoices(); renderFollowups(); renderClients(); renderHistory(); renderSyncDetails(); renderSummary(); renderMobileTools(); if($('mLabor').classList.contains('active'))renderInvoiceLabor($('mLabor'),state.invoices,laborToday(),money,esc,invoiceStatus,openInvoiceDoc); }
 function renderSelects(){
   const opts = state.clients.map(c => `<option value="${esc(c.id)}">${esc(c.name || 'Cliente')}</option>`).join('');
-  ['mInvClient', 'mFollowClient'].forEach(id => { const el = $(id); if(el){ const prev = el.value; el.innerHTML = `<option value="">Seleccionar cliente</option>${opts}`; if(prev) el.value = prev; } });
+  const editingInvoice=state.invoices.find(inv=>inv.id===editingInvoiceId);
+  for(const id of ['mInvClient','mFollowClient']){
+    const select=$(id);
+    if(!select)continue;
+    const selectedId=select.value;
+    select.innerHTML=`<option value="">Seleccionar cliente</option>${opts}`;
+    if(id==='mInvClient' && selectedId && selectedId===editingInvoice?.clientId && !clientBy(selectedId).id){
+      select.add(new Option(editingInvoice.clientName||'Cliente de la factura',selectedId));
+    }
+    select.value=selectedId;
+  }
   for(const id of ['mInvClient','mFollowClient']){const selected=clientBy($(id)?.value);if(selected.id&&document.activeElement!==$(id+'Search'))$(id+'Search').value=selected.name||'';}
   if($('mInvDate') && !$('mInvDate').value) $('mInvDate').value = today();
   if($('mInvDue') && !$('mInvDue').value) $('mInvDue').value = plusDays(15);
@@ -391,10 +401,15 @@ function renderInvoices(){
 }
 function renderMobileInvoiceList(){
   const box=$('mAllInvoiceList');if(!box)return;
-  const q=normalizeClientSearch($('mInvoicesSearch')?.value||''),status=$('mInvoicesStatus')?.value||'all';
+  const query=$('mInvoicesSearch')?.value||'';
+  const tokens=normalizeClientSearch(query).split(/[^a-z0-9]+/).filter(Boolean);
+  const digits=query.replace(/\D/g,'');
+  const status=$('mInvoicesStatus')?.value||'all';
   const rows=sorted(state.invoices,'date').filter(inv=>{
-    const text=normalizeClientSearch([inv.number,inv.clientName,clientBy(inv.clientId).name,inv.serviceTitle,inv.invoiceType].join(' '));
-    return q.split(/\s+/).filter(Boolean).every(token=>text.includes(token))&&(status==='all'||invoiceStatus(inv)===status);
+    if(status!=='all' && invoiceStatus(inv)!==status)return false;
+    if(digits && /^[\d\s-]+$/.test(query) && String(inv.number||'').replace(/\D/g,'').includes(digits))return true;
+    const text=normalizeClientSearch([inv.number,inv.clientName,clientBy(inv.clientId).name,inv.serviceTitle,inv.serviceType,inv.invoiceType].join(' '));
+    return tokens.every(token=>text.includes(token));
   });
   $('mInvoicesCount').textContent=`${rows.length} factura${rows.length===1?'':'s'} · ${state.invoices.length} en total`;
   box.innerHTML=rows.length?rows.slice(0,mobileInvoiceListLimit).map(inv=>mobileInvoiceCard(inv)).join(''):'<div class="empty">No hay facturas para esta búsqueda.</div>';
@@ -486,8 +501,8 @@ function editMobileInvoice(id){
   editingInvoiceId=id;
   const set=(id,value)=>{$(id).value=value??'';};
   switchTab('mInvoice');
-  if(!state.clients.some(c=>c.id===inv.clientId))state.clients.push({id:inv.clientId,name:inv.clientName||'Cliente'});
-  renderSelects();chooseMobileClient('mInvClient',inv.clientId);
+  renderSelects();
+  chooseMobileClient('mInvClient',inv.clientId,inv.clientName);
   set('mInvNumber',inv.number);set('mInvDate',inv.date);set('mInvDue',inv.dueDate||inv.date);
   for(const [id,value] of [['mInvType',inv.invoiceType||'Servicio'],['mInvPaymentMethod',inv.paymentMethod||'']]){
     const select=$(id);if(value&&!Array.from(select.options).some(o=>o.value===value))select.add(new Option(value,value));set(id,value);
@@ -505,7 +520,11 @@ async function saveInvoice(forcedStatus){
   if(invoiceSaving)return;
   const existing=editingInvoiceId?state.invoices.find(i=>i.id===editingInvoiceId):null;
   if(editingInvoiceId&&!existing)return alert('No se encuentra la factura. Vuelve a abrirla.');
-  const c = clientBy($('mInvClient').value); if(!c.id) return alert('Selecciona cliente.');
+  const selectedClientId=$('mInvClient').value;
+  const c=clientBy(selectedClientId);
+  const sameClient=existing && selectedClientId===(existing.clientId||'');
+  const selectedName=String(c.name||'').trim();
+  if(!sameClient && (!c.id||!selectedName))return alert('Selecciona cliente.');
   ensureLines();
   const validLines = invoiceLines.filter(l => String(l.description || '').trim() && Number(l.qty || 0) > 0);
   if(!validLines.length) return alert('Añade al menos una línea con descripción y cantidad.');
@@ -513,7 +532,10 @@ async function saveInvoice(forcedStatus){
   let status = forcedStatus || $('mInvStatus').value || 'Pendiente';
   if(existing){const paid=invoicePaid(existing);if(existing.status==='Pagada'&&paid===0){if(Math.abs(calc.total-Number(existing.total))>0.005)return alert('Esta factura figura pagada sin cobros vinculados. Revisa sus cobros antes de cambiar el total.');status='Pagada';}if(calc.total+0.005<paid)return alert('El total no puede ser menor al importe ya cobrado.');if(status==='Pagada'&&existing.status!=='Pagada'&&calc.total-paid>0.005)return alert('Guarda los cambios como pendiente y registra el pago desde Saldar factura.');status=paid>0?(calc.total-paid<=0.005?'Pagada':'Parcial'):(existing.status==='Pagada'?'Pagada':status==='Borrador'?'Borrador':'Pendiente');}
   const number = $('mInvNumber').value || 'INV-M-' + String(Date.now()).slice(-7);
-  const payload = { number, date:$('mInvDate').value, dueDate:$('mInvDue').value, clientId:c.id, clientName:c.name || '', invoiceType:$('mInvType').value, serviceTitle:validLines[0]?.description || $('mInvType').value, items:validLines.map(l => ({ description:l.description, qty:Number(l.qty||1), price:Number(l.price||0), discount:Number(l.discount||0), taxable:l.taxable !== false, total:lineNet(l), laborCategory:l.laborCategory||'' })), subtotal:calc.subtotal, discount:calc.discount, ivu:calc.ivu, tax:calc.ivu, taxPercent:taxRate()*100, total:calc.total, status, notes:$('mInvNotes').value, terms:'Pago según acuerdo.', sourceType:'mobile-v62', paymentMethod:$('mInvPaymentMethod').value || '', updatedAt:serverTimestamp(), createdAt:serverTimestamp() };
+  const payload = { number, date:$('mInvDate').value, dueDate:$('mInvDue').value, ...(!sameClient ? {clientId:c.id,clientName:selectedName} : {}),
+    ...(sameClient && !String(existing.clientName||'').trim() && selectedName ? {clientName:selectedName} : {}),
+    invoiceType:$('mInvType').value,
+    ...(!existing ? {serviceTitle:validLines[0].description} : {}), items:validLines.map(l => ({ description:l.description, qty:Number(l.qty||1), price:Number(l.price||0), discount:Number(l.discount||0), taxable:l.taxable !== false, total:lineNet(l), laborCategory:l.laborCategory||'' })), subtotal:calc.subtotal, discount:calc.discount, ivu:calc.ivu, tax:calc.ivu, taxPercent:taxRate()*100, total:calc.total, status, notes:$('mInvNotes').value, terms:'Pago según acuerdo.', sourceType:'mobile-v62', paymentMethod:$('mInvPaymentMethod').value || '', updatedAt:serverTimestamp(), createdAt:serverTimestamp() };
   invoiceSaving=true;const button=$('mSaveInvoice');if(button)button.disabled=true;
   try{
   if(existing){
@@ -1016,14 +1038,15 @@ $('mServiceSearch')?.addEventListener('input', renderServices);
 
 // Search clients without opening a long native select menu.
 let returnClientPicker=null;
-function chooseMobileClient(picker,id){
+function chooseMobileClient(picker,id,fallbackName=''){
   const c=clientBy(id),select=$(picker),input=$(picker+'Search');
   if(!select||!input)return;
-  if(id&&!Array.from(select.options).some(o=>o.value===id))select.add(new Option(c.name||'Cliente',id));
-  select.value=id||'';input.value=c.name||'';
+  const name=c.name||fallbackName;
+  if(id&&!Array.from(select.options).some(o=>o.value===id))select.add(new Option(name||'Cliente',id));
+  select.value=id||'';input.value=name;
   input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');
   $(picker+'Results').hidden=true;
-  $(picker+'Selected').textContent=c.id?[c.phone||c.whatsapp,c.email,c.city].filter(Boolean).join(' · ')||'Cliente seleccionado':'Busca y selecciona un cliente existente.';
+  $(picker+'Selected').textContent=c.id?[c.phone||c.whatsapp,c.email,c.city].filter(Boolean).join(' · ')||'Cliente seleccionado':name?'Cliente de la factura':'Busca y selecciona un cliente existente.';
 }
 function showClientResults(picker){
   const input=$(picker+'Search'),box=$(picker+'Results');if(!input||!box)return;
