@@ -231,8 +231,6 @@ const installBtn=$('installAppBtn');
 const installGuide=$('installAppGuide');
 if(installBtn&&installGuide){
   const nativeInstall=$('installAppNative');
-  const shareActions=$('installShareActions');
-  const shareStatus=$('installShareStatus');
   const platformButtons=installGuide.querySelectorAll('[data-install-platform]');
   const standalone=window.matchMedia('(display-mode: standalone)');
   const ios=/iphone|ipad|ipod/i.test(navigator.userAgent)||
@@ -247,7 +245,6 @@ if(installBtn&&installGuide){
     $('installIosSteps').classList.toggle('hidden',platform!=='ios');
     $('installAndroidSteps').classList.toggle('hidden',platform!=='android');
     nativeInstall.classList.toggle('hidden',platform!=='android'||!deferredInstallPrompt);
-    shareActions.classList.toggle('hidden',platform!=='ios'||typeof navigator.share!=='function');
   }
   function hideInstallEntry(){
     installBtn.classList.add('hidden');
@@ -265,7 +262,6 @@ if(installBtn&&installGuide){
     hideInstallEntry();
   });
   installBtn.onclick=()=>{
-    shareStatus.textContent='';
     renderInstallGuide();
     installGuide.showModal();
   };
@@ -275,14 +271,6 @@ if(installBtn&&installGuide){
       renderInstallGuide();
     };
   });
-  $('installShareBtn').onclick=async()=>{
-    shareStatus.textContent='';
-    try{
-      await navigator.share({title:'Mi Oasis',url:new URL('/portal/',location.origin).href});
-    }catch(error){
-      if(error.name!=='AbortError')shareStatus.textContent='Para compartir, usa la flecha en la barra de Safari.';
-    }
-  };
   nativeInstall.onclick=async()=>{
     const prompt=deferredInstallPrompt;
     if(!prompt)return;
