@@ -1,0 +1,215 @@
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js';
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  sendEmailVerification, sendPasswordResetEmail, signOut
+} from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js';
+import {
+  getFirestore, collection, doc, getDocFromServer, getDocsFromServer, setDoc, deleteDoc, serverTimestamp
+} from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js';
+import {firebaseConfig} from '../firebase-config.js';
+import {cashDate} from '../cash-ledger.js';
+import {buildAccountingReport, validMonth} from './report.mjs';
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const $ = id => document.getElementById(id);
+const ownerFromUrl = new URLSearchParams(location.search).get('empresa') || '';
+const ownerId = () => ownerFromUrl || auth.currentUser?.uid;
+const isOwner = () => Boolean(auth.currentUser && auth.currentUser.uid === ownerId());
+const accessRef = () => doc(db, 'users', ownerId(), 'accountingAccess', 'accountant');
+const monthRef = month => doc(db, 'users', ownerId(), 'accountingMonths', month);
+const notice = message => { $('notice').textContent = message; };
+const money = cents => new Intl.NumberFormat('es-PR', {style:'currency', currency:'USD'}).format(cents / 100);
+$('month').value = cashDate(new Date()).slice(0, 7);
+
+function errorMessage(error) {
+  if (error.code === 'permission-denied') return 'Este acceso no está habilitado. Confirma el enlace, el correo autorizado y su verificación.';
+  if (error.code === 'auth/weak-password') return 'La contraseña debe tener al menos seis caracteres.';
+  if (error.code?.startsWith('auth/')) return 'No se pudo completar el acceso. Verifica el correo y la contraseña.';
+  return error.message || 'No se pudo completar la operación.';
+}
+
+function handle(form, action) {
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const buttons = [...form.querySelectorAll('button')];
+    buttons.forEach(button => { button.disabled = true; });
+    try { await action(event.submitter?.value); }
+    catch (error) { notice(errorMessage(error)); }
+    finally { buttons.forEach(button => { button.disabled = false; }); }
+  });
+}
+
+handle($('login'), async action => {
+  const email = $('email').value.trim().toLowerCase();
+  const password = $('password').value;
+  $('password').value = '';
+  if (action === 'reset') {
+    await sendPasswordResetEmail(auth, email);
+    notice('Revisa tu correo para restablecer la contraseña.');
+    return;
+  }
+  if (!password) throw new Error('Escribe tu contraseña.');
+  if (action === 'create') {
+    if (!ownerFromUrl) throw new Error('Abre el enlace privado que te compartió Oasis.');
+    const {user} = await createUserWithEmailAndPassword(auth, email, password);
+    await sendEmailVerification(user);
+    await signOut(auth);
+    notice('Confirma tu correo con el enlace que te enviamos y vuelve a entrar.');
+    return;
+  }
+  const {user} = await signInWithEmailAndPassword(auth, email, password);
+  if (ownerFromUrl && user.uid !== ownerFromUrl && !user.emailVerified) {
+    await sendEmailVerification(user);
+    await signOut(auth);
+    notice('Confirma tu correo con el enlace que te enviamos y vuelve a entrar.');
+  }
+});
+
+$('signout').onclick = () => signOut(auth).catch(error => notice(errorMessage(error)));
+
+onAuthStateChanged(auth, async user => {
+  $('login').hidden = Boolean(user);
+  $('signout').hidden = !user;
+  $('access').hidden = $('period').hidden = $('publish').hidden = true;
+  $('report').replaceChildren();
+  if (!user) { notice('Entra con tu correo y contraseña.'); return; }
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(ownerId())) { notice('El enlace del portal es inválido.'); return; }
+  if (isOwner()) {
+    $('access').hidden = $('publish').hidden = false;
+    const link = new URL(location.pathname, location.origin);
+    link.searchParams.set('empresa', user.uid);
+    $('share').value = link.href;
+    try {
+      const access = await getDocFromServer(accessRef());
+      if (auth.currentUser !== user) return;
+      $('accountantEmail').value = access.data()?.email || '';
+    } catch (error) { if (auth.currentUser === user) notice(errorMessage(error)); return; }
+  } else if (!user.emailVerified) {
+    notice('Confirma tu correo antes de entrar.');
+    return;
+  }
+  $('period').hidden = false;
+  notice(isOwner() ? 'Autoriza el correo del contador y publica los meses que quieras compartir.' : 'Selecciona un mes para consultar.');
+});
+
+handle($('access'), async action => {
+  if (!isOwner()) return;
+  if (action === 'revoke') {
+    await deleteDoc(accessRef());
+    $('accountantEmail').value = '';
+    notice('Acceso revocado.');
+    return;
+  }
+  await setDoc(accessRef(), {email:$('accountantEmail').value.trim().toLowerCase()});
+  notice('Correo autorizado. Comparte el enlace privado con tu contador.');
+});
+
+handle($('period'), async action => {
+  const month = $('month').value;
+  if (!validMonth(month)) throw new Error('Selecciona un mes válido.');
+  $('report').replaceChildren();
+  const user = auth.currentUser;
+  const ref = monthRef(month);
+  if (action === 'publish' && isOwner()) {
+    const owner = user.uid;
+    const names = ['invoices', 'payments', 'purchases', 'suppliers', 'supplierPayments', 'contracts', 'cashflow', 'payroll', 'payrollRetentions'];
+    const data = Object.fromEntries(await Promise.all(names.map(async name => {
+      const snapshot = await getDocsFromServer(collection(db, 'users', owner, name));
+      return [name, snapshot.docs.map(row => ({...row.data(), id:row.id}))];
+    })));
+    if (auth.currentUser !== user) return;
+    const report = buildAccountingReport(data, month);
+    if (new TextEncoder().encode(JSON.stringify(report)).length > 650000) {
+      throw new Error('El mes tiene demasiados documentos para publicarlo en una sola actualización.');
+    }
+    await setDoc(ref, {...report, publishedAt:serverTimestamp()});
+  }
+  const snapshot = await getDocFromServer(ref);
+  if (auth.currentUser !== user) return;
+  if (!snapshot.exists()) { notice('Todavía no se ha publicado este mes.'); return; }
+  const report = snapshot.data();
+  notice('Datos actualizados el ' + (report.publishedAt?.toDate().toLocaleString('es-PR', {timeZone:'America/Puerto_Rico'}) || 'día de publicación'));
+  renderReport(report);
+});
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function downloadPdf(title, rows) {
+  const Pdf = window.jspdf?.jsPDF;
+  if (!Pdf) { notice('El generador de PDF no está disponible. Recarga la página e intenta de nuevo.'); return; }
+  const pdf = new Pdf();
+  pdf.setFontSize(18);
+  pdf.text('Oasis Service Puerto Rico', 18, 22);
+  pdf.setFontSize(13);
+  pdf.text(title + ' | Copia contable', 18, 33);
+  pdf.setFontSize(11);
+  let y = 46;
+  for (const [label, value] of rows) {
+    const lines = pdf.splitTextToSize(label + ': ' + value, 170);
+    pdf.text(lines, 18, y);
+    y += 6 * (lines.length + 1);
+  }
+  pdf.save(title.toLowerCase().replaceAll(' ', '-') + '.pdf');
+}
+
+function renderTable(container, title, rows, columns, pdfRows) {
+  const section = element('section');
+  section.append(element('h2', title));
+  if (!rows.length) { section.append(element('p', 'Sin registros en este mes.')); container.append(section); return; }
+  const wrapper = element('div');
+  wrapper.className = 'table';
+  const table = element('table');
+  const header = table.createTHead().insertRow();
+  for (const [label] of columns) header.append(element('th', label));
+  if (pdfRows) header.append(element('th', 'Documento'));
+  const body = table.createTBody();
+  for (const row of rows) {
+    const tr = body.insertRow();
+    const fields = columns.map(([label, read]) => [label, read(row) || '—']);
+    for (const [, value] of fields) tr.insertCell().textContent = value;
+    if (pdfRows) {
+      const button = element('button', 'Descargar PDF');
+      button.type = 'button';
+      button.onclick = () => downloadPdf(pdfRows + ' ' + row.number, fields);
+      tr.insertCell().append(button);
+    }
+  }
+  wrapper.append(table);
+  section.append(wrapper);
+  container.append(section);
+}
+
+function renderReport(report) {
+  const container = $('report');
+  const metrics = element('div');
+  metrics.className = 'metrics';
+  for (const [label, key] of [
+    ['Facturado con IVU','invoiced'], ['Facturado sin IVU','invoicedBeforeTax'], ['Cobrado de facturas','collected'],
+    ['Compras registradas','purchased'], ['Pagado a suplidores','paidToSuppliers'],
+    ['Facturación menos compras, sin IVU','marginBeforeOtherExpenses'],
+    ['Entradas de caja','cashIn'], ['Salidas de caja','cashOut'], ['Resultado de caja','netCash']
+  ]) {
+    const card = element('div', label);
+    card.append(element('strong', money(report.totals[key])));
+    metrics.append(card);
+  }
+  container.append(metrics, element('p', 'La facturación menos compras excluye otros gastos. El resultado de caja usa los movimientos registrados en Nexus Suite.'));
+  const numberDate = [['Número', r => r.number], ['Fecha', r => r.date]];
+  const monetary = [['Subtotal', r => money(r.subtotal)], ['IVU', r => money(r.tax)], ['Total', r => money(r.total)]];
+  const status = ['Estado', r => r.status];
+  const supplier = ['Suplidor', r => r.supplier];
+  renderTable(container, 'Facturas', report.invoices, [...numberDate, ...monetary, status], 'Factura');
+  renderTable(container, 'Compras', report.purchases, [...numberDate, supplier, ...monetary, status], 'Compra');
+  renderTable(container, 'Pagos a suplidores', report.supplierPayments, [
+    ['Fecha', r => r.date], supplier, ['Método', r => r.method], ['Pagado', r => money(r.amount)]
+  ]);
+  renderTable(container, 'Contratos', report.contracts, [
+    ...numberDate, ['Inicio', r => r.start], ['Fin', r => r.end], ['Importe', r => money(r.amount)], status
+  ], 'Contrato');
+}
