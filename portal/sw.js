@@ -1,5 +1,5 @@
-const CACHE='nexus-client-portal-v136';
-const CORE=['./','./manifest.webmanifest','../portal.css?v=136-oasis-blue','../portal.js?v=135-equipment-cards','../portal-account.js?v=119-onboarding','../portal-payments.js?v=123','../firebase-config.js','./icons/oasis-180.png','./icons/oasis-192.png','./icons/oasis-512.png','./icons/oasis-maskable-512.png'];
+const CACHE='nexus-client-portal-v149';
+const CORE=['./','./manifest.webmanifest','../portal.css?v=149-install-guide','../portal.js?v=149-install-guide','../portal-account.js?v=119-onboarding','../portal-payments.js?v=123','../firebase-config.js','./icons/oasis-180.png','./icons/oasis-192.png','./icons/oasis-512.png','./icons/oasis-maskable-512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(c=>c.addAll(CORE).catch(()=>{})));
   self.skipWaiting();

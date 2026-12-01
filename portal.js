@@ -227,30 +227,65 @@ const params=new URLSearchParams(location.search);let remembered='';try{remember
 
 
 // PWA Portal del Cliente
-let deferredInstallPrompt=null;
 const installBtn=$('installAppBtn');
-function isStandalone(){return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone===true;}
-window.addEventListener('beforeinstallprompt',e=>{
-  e.preventDefault(); deferredInstallPrompt=e;
-  if(installBtn&&!isStandalone()) installBtn.classList.remove('hidden');
-});
-window.addEventListener('appinstalled',()=>{
-  deferredInstallPrompt=null;
-  if(installBtn) installBtn.classList.add('hidden');
-});
-if(installBtn){
-  if(isStandalone()) installBtn.classList.add('hidden');
-  installBtn.onclick=async()=>{
-    if(deferredInstallPrompt){
-      deferredInstallPrompt.prompt();
-      try{await deferredInstallPrompt.userChoice;}catch(_){}
-      deferredInstallPrompt=null; installBtn.classList.add('hidden');
-      return;
+const installGuide=$('installAppGuide');
+if(installBtn&&installGuide){
+  const nativeInstall=$('installAppNative');
+  const platformButtons=installGuide.querySelectorAll('[data-install-platform]');
+  const standalone=window.matchMedia('(display-mode: standalone)');
+  const ios=/iphone|ipad|ipod/i.test(navigator.userAgent)||
+    (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  let platform=ios?'ios':/android/i.test(navigator.userAgent)?'android':'';
+  let deferredInstallPrompt=null;
+
+  function renderInstallGuide(){
+    platformButtons.forEach(button=>{
+      button.setAttribute('aria-pressed',String(button.dataset.installPlatform===platform));
+    });
+    $('installIosSteps').classList.toggle('hidden',platform!=='ios');
+    $('installAndroidSteps').classList.toggle('hidden',platform!=='android');
+    nativeInstall.classList.toggle('hidden',platform!=='android'||!deferredInstallPrompt);
+  }
+  function hideInstallEntry(){
+    installBtn.classList.add('hidden');
+    if(installGuide.open)installGuide.close();
+  }
+  if(standalone.matches||navigator.standalone===true)hideInstallEntry();
+  standalone.addEventListener?.('change',event=>{if(event.matches)hideInstallEntry();});
+  window.addEventListener('beforeinstallprompt',event=>{
+    event.preventDefault();
+    deferredInstallPrompt=event;
+    renderInstallGuide();
+  });
+  window.addEventListener('appinstalled',()=>{
+    deferredInstallPrompt=null;
+    hideInstallEntry();
+  });
+  installBtn.onclick=()=>{
+    renderInstallGuide();
+    installGuide.showModal();
+  };
+  platformButtons.forEach(button=>{
+    button.onclick=()=>{
+      platform=button.dataset.installPlatform;
+      renderInstallGuide();
+    };
+  });
+  nativeInstall.onclick=async()=>{
+    const prompt=deferredInstallPrompt;
+    if(!prompt)return;
+    nativeInstall.disabled=true;
+    try{
+      await prompt.prompt();
+      if((await prompt.userChoice).outcome==='accepted')hideInstallEntry();
+    }catch(error){
+      console.warn('Instalación de Mi Oasis:',error);
+    }finally{
+      if(deferredInstallPrompt===prompt)deferredInstallPrompt=null;
+      nativeInstall.disabled=false;
+      renderInstallGuide();
+      if(installGuide.open)installGuide.querySelector('[aria-pressed="true"]')?.focus();
     }
-    const isiOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
-    alert(isiOS
-      ? 'En iPhone/iPad: toca Compartir y luego “Añadir a pantalla de inicio”.'
-      : 'Usa el menú del navegador y selecciona “Instalar app” o “Añadir a pantalla de inicio”.');
   };
 }
 if('serviceWorker' in navigator){

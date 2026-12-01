@@ -1,4 +1,8 @@
 const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const isMaintenance=service=>/manten|limpieza/i.test([
+  service.type,service.title,service.serviceType,service.serviceTitle,
+  ...(service.items||[]).map(item=>item.description||item.name||'')
+].join(' '));
 export function latestClientService(clientId,services,now=new Date()){
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Puerto_Rico',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
   return services.filter(s=>s.clientId===clientId&&['Completado','Facturado','Terminado'].includes(s.status)&&/^\d{4}-\d{2}-\d{2}$/.test(s.date||'')&&s.date<=today).sort((a,b)=>b.date.localeCompare(a.date))[0]||null;
@@ -11,12 +15,31 @@ export function clientRecoveryInfo(client,services,now=new Date()){
   return {latest,eligible:inactive||overdue||!latest,reason:inactive?'Cliente inactivo':!latest?'Sin servicios completados':overdue?'6+ meses sin servicio':'Servicio reciente'};
 }
 export function recoveryMessage(client,services,business={},now=new Date()){
-  const latest=latestClientService(client.id,services,now),oasis=/oasis/i.test(business.businessName||'');
   const name=String(client.name||'').trim();
-  const month=latest?new Date(latest.date+'T12:00:00-04:00').toLocaleDateString('es-PR',{month:'long',year:'numeric'}):'';
-  const maintenance=latest&&/manten|limpieza/i.test([latest.type,latest.title,latest.serviceType,latest.serviceTitle,...(latest.items||[]).map(i=>i.description||'')].join(' '));
-  const history=month?`Según nuestro registro, ${maintenance?'el último mantenimiento de tu aire':'tu último servicio con nosotros'} fue en ${month}. `:'';
-  return `Hola${name?', '+name:''}, ${oasis?'soy Eliezel de Oasis':'te saludamos de '+(business.businessName||'nuestro equipo')}. ${history}${oasis?'Quería saber cómo está funcionando tu aire acondicionado: ¿enfría bien, tiene algún olor o has notado algo diferente? Si todavía no has coordinado el mantenimiento, puedo ayudarte con una fecha.\n\nTambién tenemos ofertas en unidades nuevas y mantenimientos para tus aires acondicionados.\n\n🔗 Coordina tu servicio aquí:\n'+(business.confirmafyCalendarUrl||'https://confirmafy.com/oasis-services-pr'):'Queríamos saber si necesitas algún servicio. Estamos a la orden para ayudarte y coordinar una fecha.'}`;
+  if(!/oasis/i.test(business.businessName||'')){
+    const latest=latestClientService(client.id,services,now);
+    const month=latest?new Date(latest.date+'T12:00:00-04:00').toLocaleDateString('es-PR',{month:'long',year:'numeric'}):'';
+    const history=month?`Según nuestro registro, ${isMaintenance(latest)?'el último mantenimiento de tu aire':'tu último servicio con nosotros'} fue en ${month}. `:'';
+    return `Hola${name?', '+name:''}, te saludamos de ${business.businessName||'nuestro equipo'}. ${history}Queríamos saber si necesitas algún servicio. Estamos a la orden para ayudarte y coordinar una fecha.`;
+  }
+  const maintenance=services.filter(isMaintenance);
+  const latest=latestClientService(client.id,maintenance,now);
+  const cutoff=new Date(now);
+  cutoff.setUTCMonth(cutoff.getUTCMonth()-6);
+  const overdue=latest&&new Date(latest.date+'T12:00:00-04:00')<=cutoff;
+  return maintenanceReminder(name,business.confirmafyCalendarUrl,overdue);
+}
+export function maintenanceReminder(name,booking,overdue){
+  const greeting=name?'Hola, '+name+'.':'Hola.';
+  const reminder=overdue
+    ?'para recordarte que el mantenimiento preventivo de tu aire acondicionado ya está vencido.'
+    :'para invitarte a coordinar el mantenimiento preventivo de tu aire acondicionado.';
+  return `${greeting} Te escribimos de Oasis Services PR ${reminder}
+
+Mantener tu aire limpio ayuda a que enfríe bien, te mantiene cómodo y reduce el riesgo de averías prematuras y reparaciones costosas.
+
+📅 Agenda tu mantenimiento en la fecha y el horario que más te convengan:
+${booking||'https://confirmafy.com/oasis-services-pr'}`;
 }
 export function clientWhatsappUrl(client,message){
   let phone=String(client.whatsapp||client.phone||'').replace(/\D/g,'');if(phone.length===10)phone='1'+phone;

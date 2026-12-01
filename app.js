@@ -1,6 +1,6 @@
 import { classifyInvoiceLabor, laborCategories, laborOptions } from './invoice-labor.js?v=4';
 import { laborToday, renderInvoiceLabor } from './labor-report.js?v=2';
-import { clientRecoveryInfo, showRecoveryDialog, showPortalInviteDialog } from './client-outreach.js?v=141';
+import { maintenanceReminder, clientRecoveryInfo, showRecoveryDialog, showPortalInviteDialog } from './client-outreach.js?v=149';
 import { numericPurchaseNumber, nextPurchaseSequence, purchaseOrderHtml } from './purchase-order.js?v=137';
 import { shortDocumentLink } from './document-links.js?v=132';
 import { nextInvoiceNumber } from './invoice-number.js?v=132';
@@ -2946,16 +2946,6 @@ function isQuoteFollowup(f){
   const title=String(f?.title||'').toLowerCase();
   return type.includes('cotiz') || source==='quote' || title.includes('cotiz');
 }
-function maintenanceHistorySentence(f){
-  const services=(state.services||[]).filter(s=>s.clientId===f.clientId && (!f.assetId||s.assetId===f.assetId) && ['Completado','Facturado'].includes(s.status) && /manten|limpieza/i.test([s.type,s.title,s.serviceType,s.serviceTitle,...(s.items||[]).map(i=>i.description||i.name||'')].join(' ')) && /^\d{4}-\d{2}-\d{2}$/.test(String(s.date||''))).sort((a,b)=>b.date.localeCompare(a.date));
-  const source=(state.services||[]).find(s=>f.sourceType==='service'&&s.id===f.sourceId&&['Completado','Facturado'].includes(s.status)&&/manten|limpieza/i.test([s.type,s.title,s.serviceType,s.serviceTitle].join(' ')));
-  const date=services[0]?.date||source?.date;
-  if(!date) return '';
-  const parsed=new Date(String(date).slice(0,10)+'T12:00:00');
-  if(Number.isNaN(parsed.getTime())) return '';
-  const month=parsed.toLocaleDateString('es-PR',{month:'long',year:'numeric'});
-  return 'Según nuestro registro, el último mantenimiento de tu aire fue en '+month+'. ';
-}
 function followupMessage(f){
   const c=clientBy(f.clientId||'');
   const name=String(f.clientName||c.name||'').trim();
@@ -2981,7 +2971,9 @@ Quedamos atentos para ayudarle y coordinar los próximos pasos.
 
 Gracias por considerar a Oasis Air Cleaner Services LLC.`;
   }
-  return `Hola${name?', '+name:''}, soy Eliezel de Oasis. ${maintenanceHistorySentence(f)}Quería saber cómo está funcionando tu aire acondicionado: ¿enfría bien, tiene algún olor o has notado algo diferente? Si todavía no has coordinado el mantenimiento, puedo ayudarte con una fecha.\n\nTambién tenemos ofertas en unidades nuevas y mantenimientos para tus aires acondicionados.\n\n🔗 Coordina tu servicio aquí:\n${profile().confirmafyCalendarUrl||OASIS_BOOKING_URL}`;
+  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Puerto_Rico',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const overdue=/^\d{4}-\d{2}-\d{2}$/.test(f.dueDate||'')&&f.dueDate<today&&f.status!=='Completado';
+  return maintenanceReminder(name,profile().confirmafyCalendarUrl,overdue);
 }
 function followupWhatsappUrl(f){
   const c=clientBy(f.clientId||'');
