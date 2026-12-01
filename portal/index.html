@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon-precomposed" href="./icons/oasis-180.png?v=120">
 <link rel="icon" type="image/png" href="./icons/oasis-192.png?v=120">
 
-<link rel="stylesheet" href="../portal.css?v=149-install-guide"></head><body>
+<link rel="stylesheet" href="../portal.css?v=150-install-share"></head><body>
 <div id="portalLogin" class="portal-login"><div class="login-card"><div class="brand-mark"><img src="./icons/oasis-512.png" alt="Oasis Air Cleaner Services LLC"></div><details id="legacyAccess" class="legacy-access"><summary>Tengo un código de acceso</summary><p>Si recibiste un código del negocio, puedes usarlo aquí.</p><form id="accessForm"><input id="accessCode" autocomplete="one-time-code" placeholder="Código de acceso" required><button type="submit">Entrar</button></form><small id="loginMsg" role="status" aria-live="polite"></small></details></div></div>
 <div id="portalApp" class="hidden"><header><div class="brand"><img id="businessLogo" class="hidden" alt="Logo"><div><h1 id="businessName">Mi Oasis</h1><p id="businessSlogan"></p></div></div><div class="header-actions"><button id="installAppBtn" class="secondary" type="button" aria-haspopup="dialog">Instalar app en mi teléfono</button><button id="bookBtn">Agendar cita</button><button id="requestBtn" class="secondary hidden" type="button">Solicitar servicio</button><button id="exitBtn" class="secondary">Salir</button></div></header>
 <main><section class="welcome"><div><span>Bienvenido</span><h2 id="clientName"></h2><p id="lastUpdate"></p></div><div class="contact" id="clientContact"></div></section><section id="summaryCards" class="cards"></section>
@@ -27,10 +27,11 @@
   <div id="installIosSteps" class="hidden">
     <ol>
       <li>Abre Mi Oasis en <strong>Safari</strong>.</li>
-      <li>Toca <strong>Compartir</strong>. Si no lo ves, abre primero el menú de la página.</li>
+      <li>En la barra de <strong>Safari</strong>, toca <svg class="install-share-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V2m-4 4 4-4 4 4M8 9H5v12h14V9h-3"/></svg> <strong>Compartir</strong>. Si el icono no aparece, toca <strong>…</strong> en Safari y elige <strong>Compartir</strong>.</li>
       <li>Elige <strong>Añadir a pantalla de inicio</strong>. Activa <strong>Abrir como app web</strong> si aparece y toca <strong>Añadir</strong>.</li>
     </ol>
   </div>
+  <button id="installAppNative" type="button" class="hidden">Instalar ahora</button>
   <div id="installAndroidSteps" class="hidden">
     <ol>
       <li>Abre Mi Oasis en <strong>Chrome</strong>.</li>
@@ -38,6 +39,10 @@
       <li>Confirma con <strong>Instalar</strong> o <strong>Añadir</strong>, según la opción que aparezca.</li>
     </ol>
   </div>
-  <button id="installAppNative" type="button" class="hidden">Instalar ahora</button>
+  <div id="installShareActions" class="hidden">
+    <button id="installShareBtn" type="button" class="secondary"><svg class="install-share-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V2m-4 4 4-4 4 4M8 9H5v12h14V9h-3"/></svg> Compartir enlace</button>
+    <small>Para instalar en iPhone, usa Compartir desde la barra de Safari.</small>
+    <p id="installShareStatus" role="status"></p>
+  </div>
 </dialog>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script><script type="module" src="../portal.js?v=149-install-guide"></script></body></html>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script><script type="module" src="../portal.js?v=150-install-share"></script></body></html>

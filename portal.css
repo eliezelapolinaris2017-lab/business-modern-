@@ -135,3 +135,8 @@ dialog.portal-document-viewer[open]{display:grid;grid-template-rows:auto minmax(
 .install-guide-close{float:right}
 .install-guide-platforms{display:flex;gap:8px;flex-wrap:wrap}
 .install-guide-platforms button[aria-pressed="true"]{background:#145b67;color:#fff}
+
+.install-share-icon{width:1.35em;height:1.35em;vertical-align:-.32em;color:#145b67}
+#installAppNative{margin-top:14px}
+#installShareActions{display:grid;gap:8px;justify-items:start;padding-top:12px;border-top:1px solid #c7ddeb}
+#installShareStatus:empty{display:none}
