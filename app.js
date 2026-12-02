@@ -2832,14 +2832,19 @@ async function cancelInvoiceInventory(id){
 let stopPurchaseInventory;
 let currentInventoryRows=[];
 function refreshInventoryMaterialPicker(){
-  const select=$('inventoryExistingMaterial');
-  const previous=select.value;
+  const results=$('inventoryMaterialResults');
   const normalize=value=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
   const search=normalize($('inventoryMaterialSearch').value);
-  const matches=currentInventoryRows.filter(row=>row.id===previous||normalize(row.name).includes(search));
-  select.replaceChildren(new Option('Crear material nuevo',''),...matches.map(row=>
-    new Option(`${row.name} · ${row.units/1000} ${row.unit}`,row.id)));
-  select.value=matches.some(row=>row.id===previous)?previous:'';
+  if(!search){results.replaceChildren();return;}
+  const matches=currentInventoryRows.filter(row=>normalize(row.name).includes(search));
+  const controls=matches.map(row=>{
+    const button=document.createElement('button');
+    button.type='button';
+    button.dataset.inventoryChoice=row.id;
+    button.textContent=`${row.name} · ${row.units/1000} ${row.unit}`;
+    return button;
+  });
+  results.replaceChildren(...(controls.length?controls:['No hay coincidencias. Puedes escribir el nombre en Material para crear uno nuevo.']));
 }
 function syncPurchaseInventory(){
   const list=$('inventoryReceiptList');
@@ -2880,7 +2885,7 @@ function bindInventoryReceipts(){
   const quantityLabel=$('inventoryReceiptQuantityLabel');
   const picker=$('inventoryMaterialPicker');
   const materialSearch=$('inventoryMaterialSearch');
-  const materialSelect=$('inventoryExistingMaterial');
+  const materialResults=$('inventoryMaterialResults');
   function selectStock(stock){
     selectedStock=stock;
     form.elements.material.value=stock?.name||'';
@@ -2888,8 +2893,19 @@ function bindInventoryReceipts(){
     unitField.value=stock?.unit||'unidad';
     unitField.disabled=Boolean(stock);
   }
-  materialSearch.oninput=refreshInventoryMaterialPicker;
-  materialSelect.onchange=()=>selectStock(currentInventoryRows.find(row=>row.id===materialSelect.value)||null);
+  materialSearch.oninput=()=>{
+    if(selectedStock)selectStock(null);
+    refreshInventoryMaterialPicker();
+  };
+  materialResults.onclick=event=>{
+    const choice=event.target.closest('[data-inventory-choice]');
+    const stock=choice&&currentInventoryRows.find(row=>row.id===choice.dataset.inventoryChoice);
+    if(!stock)return;
+    selectStock(stock);
+    materialSearch.value=stock.name;
+    materialResults.replaceChildren();
+    form.elements.quantity.focus();
+  };
 
   function resetMovement(){
     selectedStock=null;
