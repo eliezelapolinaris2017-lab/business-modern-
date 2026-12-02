@@ -992,7 +992,7 @@ function startQuoteEdit(id){
   const cancel=$('cancelQuoteEdit'); if(cancel) cancel.classList.remove('hidden');
   const banner=$('quoteEditBanner');
   if(banner){ banner.classList.remove('hidden'); banner.innerHTML=`Editando <b>${esc(q.number||'Cotización')}</b>. Puedes cambiar cliente, estado, partidas, notas y términos.`; }
-  $('quoteForm')?.scrollIntoView({behavior:'smooth',block:'start'});
+  openV2Form('quoteForm');
 }
 async function editQuoteRecord(id){
   startQuoteEdit(id);
@@ -1039,7 +1039,7 @@ function startServiceEdit(id){
     const btn=$('serviceSubmitBtn'); if(btn) btn.textContent='Actualizar servicio';
     const cancel=$('cancelServiceEdit'); if(cancel) cancel.classList.remove('hidden');
     const banner=$('serviceEditBanner'); if(banner){ banner.textContent=`Editando: ${serviceTitle(s)} · ${s.clientName||''}`; banner.classList.remove('hidden'); }
-    $('serviceForm')?.scrollIntoView({behavior:'smooth',block:'start'});
+    openV2Form('serviceForm');
   },0);
 }
 function bindServiceProductivity(){
@@ -1733,6 +1733,40 @@ async function commitGuidedPayment(module,data,cash,invoiceUpdate){
   await batch.commit();
   return true;
 }
+async function saveGuidedPayroll(event){
+  event.preventDefault();
+  const team=teamBy($('prTeam').value);
+  if(!team.id){alert('Selecciona empleado/equipo.');return false;}
+  const number=id=>Number($(id)?.value||0);
+  const gross=number('prGross'),bonus=number('prBonus'),retention=number('prRetention');
+  const advance=number('prAdvance'),deductions=number('prDeductions');
+  const totalDeductions=retention+advance+deductions;
+  const net=Math.max(0,purchaseCents(gross+bonus-totalDeductions)/100);
+  const date=$('prDate').value,method=$('prMethod').value,note=$('prNote').value;
+  const retentionType=$('prRetentionType')?.value||'Hacienda';
+  const retentionDestination=$('prRetentionDest')?.value||'Departamento de Hacienda';
+  const retentionDueDate=$('prRetentionDue')?.value||plusDays(15);
+  if(!date||gross+bonus<=0){alert('Indica la fecha y el importe de la nómina.');return false;}
+  const entries=[
+    {amount:retention,type:retentionType,destination:retentionDestination,status:'Pendiente',dueDate:retentionDueDate,note},
+    {amount:advance,type:'Adelanto al empleado',destination:team.name,status:'Aplicada',dueDate:date,paidAt:date,note:'Adelanto descontado en nómina'},
+    {amount:deductions,type:'Descuento interno',destination:'Empresa',status:'Aplicada',dueDate:date,paidAt:date,note:'Descuento aplicado en nómina'}
+  ].filter(entry=>entry.amount>0);
+  const blocked=[['payroll',1],['cashflow',1],['payrollRetentions',entries.length]].find(([key,count])=>
+    count&&!unlimited(limit(key))&&(state[key]?.length||0)+count>limit(key));
+  if(blocked){alert(`Límite alcanzado en plan ${plan().name}. Mejora tu plan.`);show('plans');return false;}
+  const payroll=doc(colPath('payroll'));
+  const batch=writeBatch(db);
+  const stamps={createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+  const identity={teamId:team.id,teamName:team.name,date};
+  batch.set(payroll,{...identity,period:$('prPeriod').value,hours:number('prHours'),overtime:number('prOvertime'),
+    gross,bonus,retention,retentionType,retentionDestination,retentionDueDate,advance,deductions,totalDeductions,net,method,note,...stamps});
+  for(const entry of entries)batch.set(doc(colPath('payrollRetentions')),{...identity,payrollId:payroll.id,...entry,...stamps});
+  batch.set(doc(colPath('cashflow')),{sourceModule:'payroll',sourceId:payroll.id,date,type:'Gasto',
+    concept:`Nómina ${team.name}`,amount:net,note:`Bruto ${money(gross)} · Bonos ${money(bonus)} · Retenciones ${money(retention)} → ${retentionDestination} · Adelantos ${money(advance)} · Otros descuentos ${money(deductions)} · Neto ${money(net)}`,...stamps});
+  await batch.commit();
+  return true;
+}
 async function saveGuidedInvoicePayment(){
   const inv=state.invoices.find(x=>x.id===$('pInvoice').value);
   if(!inv||invoiceStatus(inv)==='Cancelada'){alert('Selecciona una factura activa.');return false;}
@@ -1766,9 +1800,158 @@ async function saveGuidedSupplierPayment(){
     {type:'Gasto',concept:`Pago suplidor ${supplier.name}${purchase?' · '+(purchase.number||purchase.concept):''}`});
 }
 
+const guidedFormLayouts={
+  clientForm:['Nuevo cliente','Identificación y contacto','Dirección y detalles','cName cPhone cEmail','cName'],
+  supplierForm:['Nuevo suplidor','Identificación y contacto','Crédito y detalles','supName supPhone supEmail supContact','supName'],
+  teamForm:['Nuevo integrante','Datos del integrante','Puesto y compensación','tName tPhone tEmail tPersonalId tSsn tDriverLicense','tName'],
+  assetForm:['Nuevo activo','Cliente e identificación','Fechas y detalles','aClient aName aCategory aBrand aModel aSerial','aName'],
+  purchaseForm:['Nueva orden de compra','Suplidor y fechas','Artículos y costos','puSupplier puDate puDue puConcept puRef','puSupplier puDate puConcept'],
+  payrollForm:['Nuevo pago de nómina','Empleado y período','Importes y método','prTeam prDate prPeriod','prTeam prDate'],
+  cashForm:['Nuevo movimiento de caja','Fecha y tipo','Concepto e importe','xDate xType','xDate xConcept xAmount'],
+  quoteForm:['Nueva cotización','Cliente y fechas','Partidas y condiciones','qClient qAsset qTeam qDate qValid','qClient qDate qValid'],
+  serviceForm:['Nuevo servicio','Cliente y fecha','Trabajo y partidas','sClient sAsset sTeam sDate sScheduledTime','sClient sDate'],
+  contractForm:['Nuevo contrato','Cliente y vigencia','Alcance y condiciones','ctClient ctNumber ctDate ctPlace ctAddress ctStart ctEnd','ctClient ctDate'],
+  followupForm:['Nuevo seguimiento','Cliente y fecha','Tarea y recordatorio','fClient fAsset fDueDate','fTitle fDueDate']
+};
+let activeGuidedForm=null;
+
+function closeGuidedForm(){
+  const active=activeGuidedForm;
+  if(!active)return;
+  const {form,dialog,parent,stepListener}=active;
+  activeGuidedForm=null;
+  form.removeEventListener('submit',stepListener,true);
+  form.noValidate=false;
+  form.classList.remove('guided-record-form');
+  dialog.close();
+  parent.insertBefore(form,dialog);
+  dialog.remove();
+  state.editingServiceId=null;
+  state.editingQuoteId=null;
+  state.editingContractId=null;
+  state.contractQuoteDraft=null;
+  render();
+}
+
+function openGuidedForm(form){
+  if(activeGuidedForm)return;
+  const [newTitle,firstTitle,secondTitle,firstFields,required]=guidedFormLayouts[form.id];
+  const title={
+    quoteForm:state.editingQuoteId?'Editar cotización':newTitle,
+    serviceForm:state.editingServiceId?'Editar servicio':newTitle,
+    contractForm:state.editingContractId?'Editar contrato':newTitle
+  }[form.id]||newTitle;
+  const submit=form.querySelector('button[type="submit"]');
+  if(!submit)return;
+  const children=[...form.children];
+  const dialog=document.createElement('dialog');
+  const parent=form.parentNode;
+  dialog.className='invoice-wizard payment-dialog';
+  dialog.setAttribute('aria-labelledby','guidedRecordTitle');
+  dialog.innerHTML=`<div class="edit-panel"><header class="edit-head"><h2 id="guidedRecordTitle">${esc(title)}</h2></header></div>`;
+  parent.insertBefore(dialog,form);
+  dialog.firstElementChild.append(form);
+  form.classList.remove('v2-collapsible','v2-form-open');
+  form.classList.add('guided-record-form');
+  form.noValidate=true;
+  form.innerHTML=`<ol class="invoice-steps" aria-label="Pasos">${[firstTitle,secondTitle,'Revisar y guardar'].map((label,index)=>`<li><span>${index+1}</span>${esc(label)}</li>`).join('')}</ol>
+    <section class="guided-record-step"><h3>${esc(firstTitle)}</h3><div class="guided-record-grid"></div></section>
+    <section class="guided-record-step"><h3>${esc(secondTitle)}</h3><div class="guided-record-grid"></div></section>
+    <section class="guided-record-step" aria-live="polite"><h3>Revisar y guardar</h3><dl class="guided-summary"></dl></section>
+    <div class="edit-actions"><button type="button" data-guide-back>Atrás</button><button type="button" data-guide-cancel>Cancelar</button><button type="button" class="primary" data-guide-next>Continuar</button></div>`;
+  const panels=[...form.querySelectorAll('.guided-record-step')];
+  const grids=form.querySelectorAll('.guided-record-grid');
+  const primaryIds=new Set(firstFields.split(' '));
+  const requiredIds=new Set(required.split(' '));
+  const reviewFields=[];
+  for(const child of children){
+    if(child===submit)continue;
+    const fields=[...child.querySelectorAll('input,select,textarea')];
+    const panel=fields.some(field=>primaryIds.has(field.id))?0:1;
+    grids[panel].append(child);
+    for(const field of fields){
+      if(requiredIds.has(field.id))field.required=true;
+      const label=field.labels?.[0]||field.previousElementSibling;
+      if(field.id&&label?.tagName==='LABEL'){
+        label.htmlFor=field.id;
+        if(!['tSsn','tPersonalId','tDriverLicense','ctBody'].includes(field.id))reviewFields.push([field,label]);
+      }
+    }
+  }
+  const footer=form.querySelector('.edit-actions');
+  footer.append(submit);
+  const back=footer.querySelector('[data-guide-back]');
+  const next=footer.querySelector('[data-guide-next]');
+  const cancel=footer.querySelector('[data-guide-cancel]');
+  let step=0;
+  let saving=false;
+  function showStep(index){
+    step=index;
+    panels.forEach((panel,i)=>{panel.hidden=i!==index;});
+    form.querySelectorAll('.invoice-steps li').forEach((item,i)=>{
+      if(i===index)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current');
+      item.classList.toggle('complete',i<index);
+    });
+    back.hidden=index===0;
+    next.hidden=index===2;
+    submit.hidden=index!==2;
+    const summary=panels[2].querySelector('dl');
+    if(index===2){
+      const values=reviewFields.flatMap(([field,label])=>{
+        if(!field.value||field.type==='checkbox'||field.type==='hidden'||field.closest('.v2-combo-hidden'))return [];
+        const value=field.tagName==='SELECT'?field.selectedOptions[0]?.textContent:field.value;
+        return value?[`<div><dt>${esc(label.textContent)}</dt><dd>${esc(value)}</dd></div>`]:[];
+      });
+      const items={purchaseForm:'[data-purchase-total]',quoteForm:'#qItemsTotal',serviceForm:'#sItemsTotal'}[form.id];
+      const total=items&&form.querySelector(items)?.textContent;
+      if(total)values.push(`<div><dt>Partidas</dt><dd>${esc(total)}</dd></div>`);
+      summary.innerHTML=values.join('');
+    }
+    const heading=panels[index].querySelector('h3');
+    heading.tabIndex=-1;
+    heading.focus();
+    if(dialog.scrollTop)dialog.scrollTop=0;
+  }
+  function advance(){
+    for(const field of panels[step].querySelectorAll('input,select,textarea')){
+      if(field.getClientRects().length&&!field.reportValidity())return;
+    }
+    showStep(step+1);
+  }
+  const stepListener=async event=>{
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if(saving)return;
+    if(step<2){advance();return;}
+    saving=true;
+    for(const button of [submit,back,cancel])button.disabled=true;
+    try{
+      const saved=await form.onsubmit?.(event);
+      if(activeGuidedForm?.form===form&&(saved===true||state.activeView==='plans'))closeGuidedForm();
+    }catch(error){console.error(error);alert('No se pudo guardar. '+(error.message||''));}
+    finally{
+      saving=false;
+      for(const button of [submit,back,cancel])button.disabled=false;
+    }
+  };
+  form.addEventListener('submit',stepListener,true);
+  for(const button of form.querySelectorAll('#cancelServiceEdit,#cancelQuoteEdit,#cancelContractEdit')){
+    button.hidden=true;
+  }
+  next.onclick=advance;
+  back.onclick=()=>showStep(step-1);
+  cancel.onclick=closeGuidedForm;
+  dialog.oncancel=event=>{event.preventDefault();if(!saving)closeGuidedForm();};
+  activeGuidedForm={form,dialog,parent,stepListener};
+  dialog.showModal();
+  showStep(0);
+}
+document.addEventListener('nexus:open-guided-form',event=>openV2Form(event.detail));
+
 function openV2Form(formId){
   const form=$(formId);
   if(!form) return;
+  if(guidedFormLayouts[formId]){openGuidedForm(form);return;}
   const dialog=form.closest('.payment-dialog');
   if(dialog){
     if(!dialog.open)dialog.showModal();
@@ -1991,7 +2174,7 @@ function openContractFromQuote(id){
   state.editingContractId=null;
   state.contractQuoteDraft=contractFromQuote(q);
   show('contracts');
-  $('contractForm')?.scrollIntoView({behavior:'smooth',block:'start'});
+  openV2Form('contractForm');
 }
 function contractDraftFromForm(){
   const c=clientBy($('ctClient')?.value||'');
@@ -2123,7 +2306,7 @@ function renderContractsTable(){
   if($('contractsCount'))$('contractsCount').textContent=`${rows.length} contrato${rows.length===1?'':'s'}`;
   box.innerHTML=table(['Fecha','Contrato','Cliente','Servicio','Vigencia','Acción'],rows.map(c=>`<tr><td>${esc(c.date||'')}</td><td><b>${esc(c.number||'')}</b></td><td><b>${esc(c.clientName||'')}</b><br><span class="muted">${esc(c.address||'')}</span></td><td>${esc(c.service||'')}</td><td>${esc(c.startDate||'')}${c.endDate?' → '+esc(c.endDate):''}<br><span class="muted">${esc(c.frequency||'')}</span></td><td><div class="actions"><button type="button" data-contract-print="${c.id}">Imprimir / PDF</button><button type="button" data-contract-edit="${c.id}">Editar</button><button type="button" class="danger" data-contract-delete="${c.id}">Borrar</button></div></td></tr>`));
   box.querySelectorAll('[data-contract-print]').forEach(b=>b.onclick=()=>printServiceContract(b.dataset.contractPrint));
-  box.querySelectorAll('[data-contract-edit]').forEach(b=>b.onclick=()=>{state.editingContractId=b.dataset.contractEdit;renderContractForm();bindContractForm();window.scrollTo({top:0,behavior:'smooth'});});
+  box.querySelectorAll('[data-contract-edit]').forEach(b=>b.onclick=()=>{state.editingContractId=b.dataset.contractEdit;renderContractForm();bindContractForm();openV2Form('contractForm');});
   box.querySelectorAll('[data-contract-delete]').forEach(b=>b.onclick=async()=>{if(confirm('¿Borrar este contrato?'))await deleteDoc(docPath('contracts',b.dataset.contractDelete));});
 }
 function bindContractForm(){
@@ -2143,7 +2326,7 @@ function bindContractForm(){
       }
       state.contractQuoteDraft=null;
       alert('Contrato guardado correctamente.');
-      renderContractForm();bindContractForm();
+      return true;
     }catch(err){
       console.error('Error guardando contrato:',err);
       alert('No se pudo guardar el contrato. '+(err?.code==='permission-denied'?'Firestore no tiene autorizada la colección contracts. Actualiza las reglas de Firebase incluidas en esta versión.':(err?.message||err)));
@@ -2155,7 +2338,7 @@ forms=function(){__v90Forms();renderContractForm();};
 const __v90Tables=tables;
 tables=function(){__v90Tables();renderContractsTable();};
 
-function render(){return viewMemory.preserve(()=>renderContent());}
+function render(){if(activeGuidedForm)return;return viewMemory.preserve(()=>renderContent());}
 function renderContent(){if(state.activeView==='reports'&&$('reportWorkspace').open)renderReportOverview();if(state.activeView==='labor')renderInvoiceLabor($('labor'),state.invoices,laborToday(),money,esc,invoiceStatus,previewInvoice);document.body.dataset.industry=profile().industry;setVisuals();nav();forms();enhancePurchaseForm();bindSearchableClientFields();bindContractForm();bindServiceItems();bindQuoteItems();bindServiceProductivity();if(isTransport()){['sOrigin','sDestination','sRouteMiles','sRouteRate','sRouteBase'].forEach(id=>$(id)&&($(id).oninput=updateTransportTotal));updateTransportTotal();}kpis();renderHomePolish();tables();renderModernHome();bindDirectoryControls();plans();renderWelcomeCenter();enforceModuleView();$('pageTitle').textContent=state.activeView==='dashboard'?'Inicio':T(industryTitle(state.activeView));$('pageSubtitle').textContent=state.activeView==='dashboard'?'Resumen simple de tu negocio':' ';applyLanguage();}
 async function add(c,data){if(!canCreate(c)){alert(`Límite alcanzado en plan ${plan().name}. Mejora tu plan.`);show('plans');return null;}if(c==='invoices')data={...data,number:await nextInvoiceNumber(db,uid(),state.invoices,data.date)};return await addDoc(colPath(c),{...data,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});}
 
@@ -3152,7 +3335,7 @@ function downloadCurrentPreview(){
 }
 
 function bindForms(){
-  $('clientForm').onsubmit=e=>{e.preventDefault();add('clients',{name:$('cName').value,phone:$('cPhone').value,email:$('cEmail').value,city:$('cCity').value,address:$('cAddress').value,accessNotes:$('cAccessNotes')?.value||'',gpsUrl:$('cGpsUrl')?.value||'',altName:$('cAltName')?.value||'',altPhone:$('cAltPhone')?.value||'',altEmail:$('cAltEmail')?.value||'',tags:readClientTags('cTags'),notes:$('cNotes')?.value||''});e.target.reset();};
+  $('clientForm').onsubmit=async e=>{e.preventDefault();const saved=await add('clients',{name:$('cName').value,phone:$('cPhone').value,email:$('cEmail').value,city:$('cCity').value,address:$('cAddress').value,accessNotes:$('cAccessNotes')?.value||'',gpsUrl:$('cGpsUrl')?.value||'',altName:$('cAltName')?.value||'',altPhone:$('cAltPhone')?.value||'',altEmail:$('cAltEmail')?.value||'',tags:readClientTags('cTags'),notes:$('cNotes')?.value||''});if(!saved)return false;e.target.reset();return true;};
   $('serviceForm').onsubmit=async e=>{
     e.preventDefault();
     const c=state.clients.find(x=>x.id===$('sClient').value)||{},t=state.team.find(x=>x.id===$('sTeam').value)||{},a=assetBy($('sAsset')?.value||'');
@@ -3182,26 +3365,27 @@ function bindForms(){
       });
       resetServiceEditMode();
     }else{
-      await add('services',payload);
+      if(!await add('services',payload))return false;
     }
     }catch(err){alert('No se pudo guardar el servicio: '+err.message);return;}
     e.target.reset();
     if($('sDate')) $('sDate').value=today();
     setServiceItems([]);
     if(isTransport()) updateTransportTotal();
+    return true;
   };
   $('cancelServiceEdit') && ($('cancelServiceEdit').onclick=()=>{ $('serviceForm').reset(); if($('sDate')) $('sDate').value=today(); setServiceItems([]); resetServiceEditMode(); if(isTransport()) updateTransportTotal(); });
-  if($('quoteForm')) $('quoteForm').onsubmit=async e=>{e.preventDefault();const c=clientBy($('qClient')?.value||'');if(!c.id)return alert('Selecciona cliente.');const a=assetBy($('qAsset')?.value||'');if(!validateGroomingPet(c.id,a))return;const t=teamBy($('qTeam')?.value||'');const items=getQuoteItems();const subtotal=serviceItemsTotal(items);const ivu=subtotal*taxRate();const payload={clientId:c.id,clientName:c.name,assetId:a.id||'',assetName:a.id?assetName(a):'',teamId:t.id||'',teamName:t.name||'',date:$('qDate').value,validUntil:$('qValid').value,status:$('qStatus').value,priority:$('qPriority').value,serviceType:$('qServiceType').value,title:$('qTitle').value,items,subtotal,ivu,taxPercent:taxPercent(),total:subtotal+ivu,notes:$('qNotes').value,terms:$('qTerms').value,updatedAt:serverTimestamp()};if(state.editingQuoteId){await updateDoc(docPath('quotes',state.editingQuoteId),payload);resetQuoteEditMode();}else{await add('quotes',{number:quoteNumber(),...payload});}e.target.reset();setQuoteItems([{description:'',qty:1,price:''}]);};
+  if($('quoteForm')) $('quoteForm').onsubmit=async e=>{e.preventDefault();const c=clientBy($('qClient')?.value||'');if(!c.id)return alert('Selecciona cliente.');const a=assetBy($('qAsset')?.value||'');if(!validateGroomingPet(c.id,a))return;const t=teamBy($('qTeam')?.value||'');const items=getQuoteItems();const subtotal=serviceItemsTotal(items);const ivu=subtotal*taxRate();const payload={clientId:c.id,clientName:c.name,assetId:a.id||'',assetName:a.id?assetName(a):'',teamId:t.id||'',teamName:t.name||'',date:$('qDate').value,validUntil:$('qValid').value,status:$('qStatus').value,priority:$('qPriority').value,serviceType:$('qServiceType').value,title:$('qTitle').value,items,subtotal,ivu,taxPercent:taxPercent(),total:subtotal+ivu,notes:$('qNotes').value,terms:$('qTerms').value,updatedAt:serverTimestamp()};if(state.editingQuoteId){await updateDoc(docPath('quotes',state.editingQuoteId),payload);resetQuoteEditMode();}else if(!await add('quotes',{number:quoteNumber(),...payload}))return false;e.target.reset();setQuoteItems([{description:'',qty:1,price:''}]);return true;};
   if($('cancelQuoteEdit')) $('cancelQuoteEdit').onclick=()=>{resetQuoteEditMode();$('quoteForm')?.reset();setQuoteItems([{description:'',qty:1,price:''}]);};
-  $('teamForm').onsubmit=e=>{e.preventDefault();const v=assetBy($('tAssignedVehicle')?.value||'');add('team',{name:$('tName').value,phone:$('tPhone').value,email:$('tEmail').value,personalId:$('tPersonalId')?.value||'',ssn:formatSSNInput($('tSsn')?.value||''),driverLicense:$('tDriverLicense')?.value||'',assignedVehicleId:v.id||'',assignedVehicleName:v.id?assetName(v):'',role:$('tRole').value,status:$('tStatus')?.value||'Activo',salary:Number($('tSalary').value||0),rate:Number($('tRate').value||0),retention:Number($('tRetention').value||0),startDate:$('tStart').value});e.target.reset();};
-  $('assetForm').onsubmit=e=>{e.preventDefault();const c=clientBy($('aClient')?.value||'');if(isGrooming()&&!c.id)return alert('Selecciona el dueño de la mascota.');if(isGrooming()&&!$('aName').value.trim())return alert('Escribe el nombre de la mascota.');add('assets',{clientId:c.id||'',clientName:c.name||'',industry:profile().industry||'hvac',name:$('aName').value,category:$('aCategory')?.value||'Mascota',brand:$('aBrand')?.value||'',model:$('aModel')?.value||'',serial:$('aSerial')?.value||'',location:$('aLocation')?.value||'',status:$('aStatus')?.value||'Activo',value:Number($('aValue')?.value||0),date:$('aDate').value,purchaseDate:$('aPurchaseDate')?.value||'',expirationDate:$('aExpiration')?.value||'',warrantyExpirationDate:$('aWarrantyExpiration')?.value||'',nextMaintenanceDate:$('aNextMaintenance')?.value||'',warranty:$('aWarranty')?.value||'',notes:$('aNotes').value,...(isGrooming()?groomingAssetData():{})});e.target.reset();};
-  $('supplierForm').onsubmit=e=>{e.preventDefault();add('suppliers',{name:$('supName').value,phone:$('supPhone').value,whatsapp:$('supWhatsapp')?.value||'',email:$('supEmail').value,contact:$('supContact')?.value||'',category:$('supCategory')?.value||'',creditLimit:Number($('supCredit')?.value||0),openingBalance:Number($('supOpening').value||0),fields:industry().supplierFields.map((_,n)=>$('supF'+n)?.value||'')});e.target.reset();};
+  $('teamForm').onsubmit=async e=>{e.preventDefault();const v=assetBy($('tAssignedVehicle')?.value||'');const saved=await add('team',{name:$('tName').value,phone:$('tPhone').value,email:$('tEmail').value,personalId:$('tPersonalId')?.value||'',ssn:formatSSNInput($('tSsn')?.value||''),driverLicense:$('tDriverLicense')?.value||'',assignedVehicleId:v.id||'',assignedVehicleName:v.id?assetName(v):'',role:$('tRole').value,status:$('tStatus')?.value||'Activo',salary:Number($('tSalary').value||0),rate:Number($('tRate').value||0),retention:Number($('tRetention').value||0),startDate:$('tStart').value});if(!saved)return false;e.target.reset();return true;};
+  $('assetForm').onsubmit=async e=>{e.preventDefault();const c=clientBy($('aClient')?.value||'');if(isGrooming()&&!c.id)return alert('Selecciona el dueño de la mascota.');if(isGrooming()&&!$('aName').value.trim())return alert('Escribe el nombre de la mascota.');const saved=await add('assets',{clientId:c.id||'',clientName:c.name||'',industry:profile().industry||'hvac',name:$('aName').value,category:$('aCategory')?.value||'Mascota',brand:$('aBrand')?.value||'',model:$('aModel')?.value||'',serial:$('aSerial')?.value||'',location:$('aLocation')?.value||'',status:$('aStatus')?.value||'Activo',value:Number($('aValue')?.value||0),date:$('aDate').value,purchaseDate:$('aPurchaseDate')?.value||'',expirationDate:$('aExpiration')?.value||'',warrantyExpirationDate:$('aWarrantyExpiration')?.value||'',nextMaintenanceDate:$('aNextMaintenance')?.value||'',warranty:$('aWarranty')?.value||'',notes:$('aNotes').value,...(isGrooming()?groomingAssetData():{})});if(!saved)return false;e.target.reset();return true;};
+  $('supplierForm').onsubmit=async e=>{e.preventDefault();const saved=await add('suppliers',{name:$('supName').value,phone:$('supPhone').value,whatsapp:$('supWhatsapp')?.value||'',email:$('supEmail').value,contact:$('supContact')?.value||'',category:$('supCategory')?.value||'',creditLimit:Number($('supCredit')?.value||0),openingBalance:Number($('supOpening').value||0),fields:industry().supplierFields.map((_,n)=>$('supF'+n)?.value||'')});if(!saved)return false;e.target.reset();return true;};
   bindPaymentWizard($('supplierPaymentForm'),saveGuidedSupplierPayment);
   $('reconcileSupplierPayments').onclick=reconcileGeneralSupplierPayments;
-  $('payrollForm').onsubmit=async e=>{e.preventDefault();const t=teamBy($('prTeam').value);if(!t.id)return alert('Selecciona empleado/equipo.');const gross=Number($('prGross').value||0),bonus=Number($('prBonus')?.value||0),retention=Number($('prRetention')?.value||0),ded=Number($('prDeductions').value||0),adv=Number($('prAdvance')?.value||0),retType=$('prRetentionType')?.value||'Hacienda',retDest=$('prRetentionDest')?.value||'Departamento de Hacienda',retDue=$('prRetentionDue')?.value||plusDays(15),net=Math.max(0,gross+bonus-retention-ded-adv);const payrollRef=await add('payroll',{teamId:t.id,teamName:t.name,date:$('prDate').value,period:$('prPeriod').value,hours:Number($('prHours')?.value||0),overtime:Number($('prOvertime')?.value||0),gross,bonus,retention,retentionType:retType,retentionDestination:retDest,retentionDueDate:retDue,advance:adv,deductions:ded,totalDeductions:retention+ded+adv,net,method:$('prMethod').value,note:$('prNote').value});const payrollId=payrollRef?.id||'';if(!payrollId)return;if(retention>0){await add('payrollRetentions',{payrollId,teamId:t.id,teamName:t.name,date:$('prDate').value,type:retType,destination:retDest,amount:retention,status:'Pendiente',dueDate:retDue,note:$('prNote').value});}if(adv>0){await add('payrollRetentions',{payrollId,teamId:t.id,teamName:t.name,date:$('prDate').value,type:'Adelanto al empleado',destination:t.name,amount:adv,status:'Aplicada',dueDate:$('prDate').value,paidAt:$('prDate').value,note:'Adelanto descontado en nómina'});}if(ded>0){await add('payrollRetentions',{payrollId,teamId:t.id,teamName:t.name,date:$('prDate').value,type:'Descuento interno',destination:'Empresa',amount:ded,status:'Aplicada',dueDate:$('prDate').value,paidAt:$('prDate').value,note:'Descuento aplicado en nómina'});}await add('cashflow',{sourceModule:'payroll',sourceId:payrollId,date:$('prDate').value,type:'Gasto',concept:`Nómina ${t.name}`,amount:net,note:`Bruto ${money(gross)} · Bonos ${money(bonus)} · Retenciones ${money(retention)} → ${retDest} · Adelantos ${money(adv)} · Otros descuentos ${money(ded)} · Neto ${money(net)}`});e.target.reset();};
-  $('purchaseForm').onsubmit=e=>{e.preventDefault();savePurchaseOrder(e.target);};
+  $('payrollForm').onsubmit=saveGuidedPayroll;
+  $('purchaseForm').onsubmit=e=>{e.preventDefault();return savePurchaseOrder(e.target);};
   bindPaymentWizard($('paymentForm'),saveGuidedInvoicePayment);
-  $('cashForm').onsubmit=e=>{e.preventDefault();add('cashflow',{origin:'manual',date:$('xDate').value,type:$('xType').value,concept:$('xConcept').value,amount:Number($('xAmount').value||0)});e.target.reset();};
+  $('cashForm').onsubmit=async e=>{e.preventDefault();if(!(Number($('xAmount').value)>0)||!$('xConcept').value.trim())return alert('Escribe un concepto y un monto mayor que cero.');const saved=await add('cashflow',{origin:'manual',date:$('xDate').value,type:$('xType').value,concept:$('xConcept').value,amount:Number($('xAmount').value||0)});if(!saved)return false;e.target.reset();return true;};
   $('saveSettings').onclick=saveSettings;
   $('newInvoice').onclick=()=>editInvoiceRecord();
   document.querySelectorAll('.report-option').forEach(b=>b.onclick=()=>selectReport(b.dataset.reportType));
@@ -3415,7 +3599,7 @@ function renderFollowupsTable(){
 function bindFollowupForm(){
   if(!$('followupForm') || $('followupForm').dataset.bound==='1') return;
   $('followupForm').dataset.bound='1';
-  $('followupForm').onsubmit=e=>{e.preventDefault();const c=clientBy($('fClient')?.value||''),a=assetBy($('fAsset')?.value||'');if(!validateGroomingPet(c.id,a))return;add('followups',{clientId:c.id||'',clientName:c.name||'',assetId:a.id||'',assetName:a.id?assetName(a):'',type:$('fType').value,title:$('fTitle').value,dueDate:$('fDueDate').value,intervalMonths:Number($('fInterval').value||0),status:$('fStatus').value,priority:$('fPriority').value,channel:$('fChannel').value,note:$('fNote').value,sourceType:'manual',sourceId:''});e.target.reset();};
+  $('followupForm').onsubmit=async e=>{e.preventDefault();const c=clientBy($('fClient')?.value||''),a=assetBy($('fAsset')?.value||'');if(!validateGroomingPet(c.id,a))return;const saved=await add('followups',{clientId:c.id||'',clientName:c.name||'',assetId:a.id||'',assetName:a.id?assetName(a):'',type:$('fType').value,title:$('fTitle').value,dueDate:$('fDueDate').value,intervalMonths:Number($('fInterval').value||0),status:$('fStatus').value,priority:$('fPriority').value,channel:$('fChannel').value,note:$('fNote').value,sourceType:'manual',sourceId:''});if(!saved)return false;e.target.reset();return true;};
 }
 function reportRange(){return {from:$('reportFrom')?.value||'',to:$('reportTo')?.value||''};}
 function reportDateOf(row,type){
@@ -3497,7 +3681,7 @@ const portalPublisher=createPortalSyncScheduler({getState:()=>state,getOwner:()=
 function scheduleEnabledPortalSync(){portalPublisher.markAll();}
 async function load(){portalPublisher.reset();portalLoadedCollections.clear();const loadingOwner=uid();unsub.forEach(x=>x());unsub=[];const snap=await getDoc(profRef());if(uid()!==loadingOwner)return;if(!snap.exists())await setDoc(profRef(),defaultProfile());unsub.push(onSnapshot(profRef(),s=>{if(uid()!==loadingOwner)return;state.profile=s.data()||defaultProfile();scheduleEnabledPortalSync();render();employeeCommand.schedule();}));COLS.forEach(c=>unsub.push(onSnapshot(colPath(c),s=>{if(uid()!==loadingOwner)return;const rows=s.docs.map(d=>({id:d.id,...d.data()}));state[c]=HISTORY_MODULES.has(c)?sortedHistory(rows):rows;portalLoadedCollections.add(c);if(portalRequiredCollections.includes(c))portalPublisher.observe(c,state[c]);portalPublisher.flush();$('syncStatus').textContent=T('Sincronizado');render();if(['team','services','clients','assets'].includes(c))employeeCommand.schedule();},e=>{$('syncStatus').textContent=T('Firebase bloqueado');console.error(e);})));}
 let previousAccountId='';
-authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){employeeCommand.reset();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
+authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){employeeCommand.reset();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
 
 /* V66 — Search Center por módulo
    Añade buscadores propios sin eliminar funciones existentes. */
@@ -4209,7 +4393,7 @@ async function savePurchaseOrder(form){
   const data={supplierId:supplier.id,supplierName:supplier.name,supplierAddress:supplier.address||'',supplierPhone:supplier.phone||'',supplierEmail:supplier.email||'',date:purchaseField(form,'puDate').value,dueDate:purchaseField(form,'puDue').value,concept:purchaseField(form,'puConcept').value.trim(),reference:purchaseField(form,'puRef').value.trim(),items,subtotal,tax,total:Math.round((subtotal+tax)*100)/100,status:purchaseField(form,'puStatus').value,note:purchaseField(form,'puNote').value,updatedAt:serverTimestamp()};
   if(!id&&!canCreate('purchases'))return alert('Has alcanzado el límite de compras de tu plan.');
   const button=form.querySelector('[type=submit]');button.disabled=true;
-  try{await persistPurchaseOrder(ref,data);if(form.closest('#purchaseEditModal'))form.closest('#purchaseEditModal').remove();if(form.isConnected)form.reset();render();}catch(error){alert('No se guardó la orden: '+error.message);}finally{if(button.isConnected)button.disabled=false;}
+  try{await persistPurchaseOrder(ref,data);if(form.closest('#purchaseEditModal'))form.closest('#purchaseEditModal').remove();if(form.isConnected)form.reset();render();return true;}catch(error){alert('No se guardó la orden: '+error.message);}finally{if(button.isConnected)button.disabled=false;}
 }
 async function persistPurchaseOrder(ref,data=null){
   return runTransaction(db,async transaction=>{

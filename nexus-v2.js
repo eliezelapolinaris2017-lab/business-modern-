@@ -9,6 +9,7 @@
     clients:['👥','VENTAS','Clientes','Personas, contactos, historial y próximos pasos.'],
     directory:['📍','CLIENTES','Directorio','Direcciones y rutas de tus clientes.'],
     contracts:['📄','VENTAS','Contratos','Contratos relacionados a clientes y servicios.'],
+    contracts:['▤','VENTAS','Contratos','Acuerdos y condiciones de servicio.'],
     quotes:['🧾','VENTAS','Cotizaciones','Crea, aprueba y convierte cotizaciones.'],
     followups:['↻','VENTAS','Seguimiento','Pendientes, mantenimientos y oportunidades.'],
     services:['🛠','OPERACIÓN','Servicios','Trabajos, estados y facturación.'],
@@ -31,6 +32,7 @@
     if(!form)return;
     const dialog=form.closest('.payment-dialog');
     if(dialog){if(open&&!dialog.open){dialog.showModal();form.querySelector('select')?.focus();}return;}
+    if(open&&form.hasAttribute('data-guided-form')){document.dispatchEvent(new CustomEvent('nexus:open-guided-form',{detail:form.id}));return;}
     form.classList.toggle('v2-form-open',open);
     if(open)setTimeout(()=>form.scrollIntoView({behavior:'smooth',block:'start'}),30);
   }
