@@ -239,3 +239,72 @@
   #appShell #reports .report-dashboard .report-center-tools label:first-child { grid-column: 1/-1; }
   .report-metrics { gap: 6px; }
 }
+
+.invoice-wizard :is(.wizard-customer-fields,.payment-wizard-panel,.guided-record-grid) {
+  column-gap: 18px;
+  row-gap: 14px;
+  align-items: start;
+}
+.invoice-wizard :is(.wizard-customer-fields,.payment-wizard-panel,.guided-record-grid) > * {
+  min-inline-size: 0;
+}
+#appShell .invoice-wizard :is(input,select,textarea),
+.invoice-wizard :is(input,select,textarea) {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.invoice-wizard input[type="date"] {
+  display: block;
+  -webkit-appearance: none;
+  appearance: none;
+  line-height: normal;
+}
+.invoice-wizard input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
+  min-width: 0;
+}
+.payment-dialog .guided-record-form {
+  display: flex !important;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.guided-record-grid {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.guided-record-grid > .wide,
+.guided-record-grid > .full { grid-column: 1/-1; }
+.guided-record-grid .form-actions:empty { display: none; }
+.guided-record-step { margin-bottom: 22px; }
+.guided-record-form > .edit-actions {
+  position: static;
+  margin-top: auto;
+  background: transparent;
+}
+.guided-record-form > .edit-actions button { min-height: 44px; }
+.guided-record-form [data-guide-back] { margin-right: auto; }
+.guided-record-form > .edit-actions .primary { background: #0963ce; color: #fff; }
+.guided-summary {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 14px;
+  background: #eaf4ff;
+  border-radius: 12px;
+}
+.guided-summary dd { white-space: pre-wrap; }
+@media (max-width: 700px) {
+  .guided-record-grid,
+  .guided-summary,
+  .invoice-wizard .payment-wizard-panel { grid-template-columns: minmax(0,1fr); }
+}
