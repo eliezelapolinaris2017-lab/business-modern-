@@ -133,16 +133,8 @@
 #appShell #reports .report-dashboard .report-center-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .report-dashboard .report-center-tools label { display: grid; gap: 5px; align-content: start; }
 #appShell #reports .report-dashboard .report-center-tools select { width: 100%; height: 44px; }
-#appShell #reports .report-dashboard .report-scroll-box {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
-  height: auto; max-height: none; overflow: visible; background: transparent; border: 0; padding: 0;
-}
-#appShell #reports .report-dashboard .report-option { border: 1px solid #d8e5f1; min-height: 46px; }
-.report-selection-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-top: 1px solid #d8e5f1; margin-top: 14px; padding-top: 12px; }
-#appShell #reports .report-selection-bar .report-selected-actions { margin: 0; }
 @media (max-width: 600px) {
   .payment-wizard-panel { grid-template-columns: minmax(0, 1fr); }
-  #appShell #reports .report-dashboard .report-scroll-box { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .payment-dialog {
@@ -183,15 +175,11 @@
 .payment-dialog .payment-wizard-actions .primary { margin-left: 0; background: #0963ce; color: #fff; }
 .payment-dialog [data-payment-action="back"] { margin-right: auto; }
 
-#appShell #reports .report-dashboard .report-center-tools,
-.report-catalog-tools {
+#appShell #reports .report-dashboard .report-center-tools {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
-.report-catalog-tools { grid-template-columns: 2fr 1fr; margin: 0 0 12px; }
-.report-catalog-tools label { display: grid; align-content: start; gap: 5px; }
-.report-catalog-tools :is(input,select) { width: 100%; min-height: 44px; }
 .report-insights {
   padding: clamp(14px, 3vw, 25px);
   border-radius: 16px;
@@ -308,3 +296,33 @@
   .guided-summary,
   .invoice-wizard .payment-wizard-panel { grid-template-columns: minmax(0,1fr); }
 }
+
+.report-detail-toolbar { margin: 14px 0; }
+.report-detail-buttons, .report-download-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+#appShell #reports .report-detail-buttons button {
+  min-height: 44px;
+  background: #fff;
+  border: 1px solid #ccdcee;
+  color: #173454;
+}
+#appShell #reports .report-detail-buttons button[aria-pressed="true"] {
+  border-color: #0963ce;
+  background: #e6f0ff;
+  color: #0b519d;
+}
+.report-download-actions {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #edf4ff;
+}
+.report-download-actions strong { margin-right: auto; }
+#appShell #reports .report-download-actions button { min-height: 44px; padding-inline: 16px; }
+#appShell #reports .report-download-actions button:disabled { opacity: .55; cursor: default; }
+.report-breakdown .doc-table { table-layout: auto; }
+.report-breakdown :is(th,td):last-child { white-space: normal; }
