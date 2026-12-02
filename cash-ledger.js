@@ -28,6 +28,25 @@ export function invoicePaymentFilter(invoices) {
   };
 }
 
+function sameReceipt(left, right) {
+  return cashDate(left.date) === cashDate(right.date) && cents(left.amount) === cents(right.amount);
+}
+
+function isHistoricalMirror(row, payment) {
+  const number = invoiceReference(payment.invoiceNumber);
+  return number && row.origin !== 'manual' && !row.sourceModule && !row.sourceId &&
+    row.type === 'Ingreso' && invoiceReference(row.concept) === 'COBRO ' + number &&
+    sameReceipt(row, payment);
+}
+
+export function paymentCashMirror(payment, payments, cashflow) {
+  if (payments.some(other => other.id !== payment.id &&
+    invoiceReference(other.invoiceNumber) === invoiceReference(payment.invoiceNumber) &&
+    sameReceipt(other, payment))) return null;
+  const matches = cashflow.filter(row => isHistoricalMirror(row, payment));
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export function buildCashLedger(data,reference=new Date()){
   const year=cashDate(reference).slice(0,4),yearStart=year+'-01-01',yearEnd=year+'-12-31';
   const sources=[];

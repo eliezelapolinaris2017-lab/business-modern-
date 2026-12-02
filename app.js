@@ -5,7 +5,7 @@ import { maintenanceReminder, clientRecoveryInfo, showRecoveryDialog, showPortal
 import { numericPurchaseNumber, nextPurchaseSequence, purchaseOrderHtml } from './purchase-order.js?v=137';
 import { shortDocumentLink } from './document-links.js?v=132';
 import { nextInvoiceNumber } from './invoice-number.js?v=132';
-import { buildCashLedger, cashLedgerSummary, cashDate, invoicePaymentFilter } from './cash-ledger.js?v=130';
+import { buildCashLedger, cashLedgerSummary, cashDate, invoicePaymentFilter, paymentCashMirror } from './cash-ledger.js?v=153';
 import { createWhatsappTab } from './whatsapp-tab.js?v=125';
 import { createViewMemory } from './ui-context.js?v=124';
 import { createPortalSyncScheduler } from './portal-sync.js?v=121';
@@ -2543,6 +2543,28 @@ function editInvoiceRecord(id){
     bindNewInvoiceWizard(m,save);
   }
 }
+async function savePaymentEdit(original,data){
+  const paymentRef=docPath('payments',original.id);
+  await runTransaction(db,async tx=>{
+    const payment=await tx.get(paymentRef);
+    if(!payment.exists())throw new Error('Este cobro ya no existe.');
+    const current={...payment.data(),id:original.id};
+    if(current.amount!==original.amount||cashDate(current.date)!==cashDate(original.date)||
+       current.invoiceNumber!==original.invoiceNumber||current.invoiceId!==original.invoiceId){
+      throw new Error('El cobro cambió. Abre el registro de nuevo antes de editarlo.');
+    }
+    const mirror=paymentCashMirror(current,state.payments,state.cashflow);
+    if(mirror){
+      const mirrorRef=docPath('cashflow',mirror.id);
+      const snapshot=await tx.get(mirrorRef);
+      if(snapshot.exists()&&paymentCashMirror(current,state.payments,[{...snapshot.data(),id:mirror.id}])){
+        tx.update(mirrorRef,{sourceModule:'payments',sourceId:original.id});
+      }
+    }
+    tx.update(paymentRef,data);
+  });
+}
+
 async function editRecord(c,id){
   if(c==='purchases') return editPurchaseOrder(id);
   if(c==='services') return editServiceRecord(id);
@@ -2566,7 +2588,8 @@ async function editRecord(c,id){
       if(data.purchaseId){const p=state.purchases.find(x=>x.id===data.purchaseId)||{}; data.purchaseNumber=p.number||p.reference||'';}
       if(data.invoiceId){const inv=state.invoices.find(x=>x.id===data.invoiceId)||{}; data.invoiceNumber=inv.number||'';}
       data.updatedAt=serverTimestamp();
-      await updateDoc(docPath(c,id),data);
+      if(c==='payments')await savePaymentEdit(original,data);
+      else await updateDoc(docPath(c,id),data);
       closeEditModal();
     }catch(err){alert(err.message||err);}
   };
