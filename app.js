@@ -1,3 +1,4 @@
+import {billingRankYears, customerBillingRank} from './client-billing-rank.js?v=1';
 import { classifyInvoiceLabor, laborCategories, laborOptions } from './invoice-labor.js?v=4';
 import { laborToday, renderInvoiceLabor } from './labor-report.js?v=2';
 import { maintenanceReminder, clientRecoveryInfo, showRecoveryDialog, showPortalInviteDialog } from './client-outreach.js?v=149';
@@ -1366,7 +1367,33 @@ function filteredBillingInvoices(){
     return hay.includes(q);
   }).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')) || String(b.number||'').localeCompare(String(a.number||'')));
 }
+function renderClientBillingRank(){
+  const panel=$('clientBillingRank');
+  if(!panel)return;
+  const yearSelect=$('clientBillingYear');
+  const orderSelect=$('clientBillingOrder');
+  const currentYear=cashDate(new Date()).slice(0,4);
+  const year=yearSelect.value||currentYear;
+  const years=billingRankYears(state.invoices,state.payments,currentYear);
+  yearSelect.innerHTML=years.map(value=>`<option value="${value}">${value}</option>`).join('');
+  yearSelect.value=years.includes(year)?year:currentYear;
+  const draw=()=>{
+    const rows=customerBillingRank(state,yearSelect.value,orderSelect.value);
+    const box=$('clientBillingRankRows');
+    if(!rows.length){box.innerHTML='<p>Sin facturas ni cobros registrados para este año.</p>';return;}
+    const billed=rows.reduce((total,row)=>total+row.billed,0);
+    const collected=rows.reduce((total,row)=>total+row.collected,0);
+    const count=rows.reduce((total,row)=>total+row.count,0);
+    box.innerHTML=`<table><thead><tr><th>Puesto</th><th>Cliente</th><th>Facturas</th><th>Total facturado</th><th>Total cobrado</th></tr></thead>
+      <tbody>${rows.map((row,index)=>`<tr><td>${index+1}</td><td>${esc(row.name)}${row.unlinked?' <small class="muted">(sin expediente vinculado)</small>':''}</td><td>${row.count}</td><td>${money(row.billed/100)}</td><td>${money(row.collected/100)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><th colspan="2">Gran total</th><td>${count}</td><td>${money(billed/100)}</td><td>${money(collected/100)}</td></tr></tfoot></table>`;
+  };
+  yearSelect.onchange=orderSelect.onchange=draw;
+  panel.ontoggle=()=>{if(panel.open)draw();};
+  if(panel.open)draw();
+}
 function renderBillingTable(){
+  renderClientBillingRank();
   const box=$('invoiceTable'); if(!box) return;
   const rows=filteredBillingInvoices();
   const allCount=(state.invoices||[]).length;
