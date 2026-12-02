@@ -1,3 +1,4 @@
+import {invoicePaymentFilter} from './cash-ledger.js?v=130';
 import { maintenanceReminder } from './client-outreach.js?v=149';
 import { laborOptions } from './invoice-labor.js?v=4';
 import { laborToday, renderInvoiceLabor } from './labor-report.js?v=2';
@@ -47,7 +48,7 @@ function invoicePaid(inv){ return state.payments.filter(p => p.invoiceId === inv
 function invoicePaymentMethods(inv){ return [...new Set(state.payments.filter(p => p.invoiceId === inv.id).map(p => String(p.method || '').trim()).filter(Boolean))]; }
 function invoicePaymentTerms(inv, fallback='Pago según acuerdo.'){ const methods=invoicePaymentMethods(inv); if(!methods.length) return fallback; return `${methods.length>1?'Métodos de pago':'Método de pago'}: ${methods.join(', ')}.`; }
 function invoiceBalance(inv){ return Math.max(0, Number(inv.total || 0) - invoicePaid(inv)); }
-function invoiceStatus(inv){ const bal = invoiceBalance(inv), paid = invoicePaid(inv); if(String(inv.status||'') === 'Cancelada') return 'Cancelada'; if(String(inv.status||'') === 'Borrador') return 'Borrador'; if(bal <= 0 || String(inv.status||'') === 'Pagada') return 'Pagada'; if(inv.dueDate && inv.dueDate < today()) return 'Vencida'; return paid > 0 ? 'Parcial' : 'Pendiente'; }
+function invoiceStatus(inv){ const bal = invoiceBalance(inv), paid = invoicePaid(inv); if(inv.voidedAt || String(inv.status||'') === 'Cancelada') return 'Cancelada'; if(String(inv.status||'') === 'Borrador') return 'Borrador'; if(bal <= 0 || String(inv.status||'') === 'Pagada') return 'Pagada'; if(inv.dueDate && inv.dueDate < today()) return 'Vencida'; return paid > 0 ? 'Parcial' : 'Pendiente'; }
 function statusBadge(status){ const s = String(status || 'Pendiente'); const cls = s === 'Pagada' || s === 'Completado' ? 'ok' : (s === 'Vencida' || s === 'Urgente' || s === 'Vencido' ? 'danger' : (s === 'Próximo' || s === 'Parcial' || s === 'Pendiente' ? 'warn' : '')); return `<span class="badge ${cls}">${esc(s)}</span>`; }
 function sorted(arr, key='date'){ return [...(arr || [])].sort((a,b) => String(b[key] || '').localeCompare(String(a[key] || ''))); }
 function phoneLink(c){ const raw = String(c.phone || c.whatsapp || '').replace(/\D/g, ''); if(!raw) return ''; const normalized = raw.length === 10 ? '1' + raw : raw.replace(/^1?/, '1'); return `https://wa.me/${normalized}`; }
@@ -371,11 +372,11 @@ function renderSummary(){
 }
 function renderDashboard(){
   const month = today().slice(0,7);
-  const monthInvoices = state.invoices.filter(i => String(i.date || '').startsWith(month));
-  const monthPayments = state.payments.filter(p => String(p.date || '').startsWith(month));
+  const monthInvoices = state.invoices.filter(i => invoiceStatus(i) !== 'Cancelada' && String(i.date || '').startsWith(month));
+  const monthPayments = state.payments.filter(invoicePaymentFilter(state.invoices)).filter(p => String(p.date || '').startsWith(month));
   const invoiced = monthInvoices.reduce((a,i) => a + Number(i.total || 0), 0);
   const paid = monthPayments.reduce((a,p) => a + Number(p.amount || 0), 0);
-  const receivable = state.invoices.reduce((a,i) => a + invoiceBalance(i), 0);
+  const receivable = state.invoices.filter(i => invoiceStatus(i) !== 'Cancelada').reduce((a,i) => a + invoiceBalance(i), 0);
   const overdue = state.invoices.filter(i => invoiceStatus(i) === 'Vencida').reduce((a,i) => a + invoiceBalance(i), 0);
   $('mMonthNet').textContent = money(paid);
   $('mBillingKpis').innerHTML = [['Facturado mes', invoiced], ['Cobrado mes', paid], ['Por cobrar', receivable], ['Vencido', overdue]].map(x => `<div class="metric"><small>${x[0]}</small><b>${money(x[1])}</b></div>`).join('');
@@ -590,7 +591,7 @@ async function completeFollowup(id){
     alert(firebaseMessage(err));
   }
 }
-async function markInvoicePaid(id){ const inv = state.invoices.find(i => i.id === id); if(!inv) return; const bal = invoiceBalance(inv); if(bal <= 0) return; await addDoc(colRef('payments'), { invoiceId:inv.id, invoiceNumber:inv.number, date:today(), method:'Móvil', amount:bal, note:'Pago registrado desde Nexus Mobile', createdAt:serverTimestamp() }); await updateDoc(docRef('invoices', id), { status:'Pagada', paymentMethod:'Móvil', updatedAt:serverTimestamp() }); }
+async function markInvoicePaid(id){ const inv = state.invoices.find(i => i.id === id); if(!inv || invoiceStatus(inv) === 'Cancelada') return; const bal = invoiceBalance(inv); if(bal <= 0) return; await addDoc(colRef('payments'), { invoiceId:inv.id, invoiceNumber:inv.number, date:today(), method:'Móvil', amount:bal, note:'Pago registrado desde Nexus Mobile', createdAt:serverTimestamp() }); await updateDoc(docRef('invoices', id), { status:'Pagada', paymentMethod:'Móvil', updatedAt:serverTimestamp() }); }
 async function imageToDataUrl(src){
   if(!src) return '';
   try{

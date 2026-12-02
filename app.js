@@ -5,7 +5,7 @@ import { maintenanceReminder, clientRecoveryInfo, showRecoveryDialog, showPortal
 import { numericPurchaseNumber, nextPurchaseSequence, purchaseOrderHtml } from './purchase-order.js?v=137';
 import { shortDocumentLink } from './document-links.js?v=132';
 import { nextInvoiceNumber } from './invoice-number.js?v=132';
-import { buildCashLedger, cashLedgerSummary, cashDate } from './cash-ledger.js?v=129';
+import { buildCashLedger, cashLedgerSummary, cashDate, invoicePaymentFilter } from './cash-ledger.js?v=130';
 import { createWhatsappTab } from './whatsapp-tab.js?v=125';
 import { createViewMemory } from './ui-context.js?v=124';
 import { createPortalSyncScheduler } from './portal-sync.js?v=121';
@@ -194,7 +194,7 @@ function invoicePaymentTerms(inv,fallback='Pago según acuerdo.'){const methods=
 function invoiceBalance(inv){return Math.max(0,Number(inv.total||0)-invoicePaid(inv));}
 function dateValue(d){return d ? new Date(String(d)+'T00:00:00').getTime() : 0;}
 function invoiceStatus(inv){
-  if(String(inv.status||'').toLowerCase()==='cancelada') return 'Cancelada';
+  if(inv.voidedAt||String(inv.status||'').toLowerCase()==='cancelada') return 'Cancelada';
   const bal=invoiceBalance(inv), paid=invoicePaid(inv), due=dateValue(inv.dueDate);
   if(bal<=0) return 'Pagada';
   if(due && due < dateValue(today())) return 'Vencida';
@@ -202,13 +202,14 @@ function invoiceStatus(inv){
   return 'Pendiente';
 }
 function statusChip(st){const cls=String(st||'').toLowerCase().replace(/\s+/g,'-');return `<span class="status-chip status-${cls}">${esc(st)}</span>`;}
+function recordedPayments(){return state.payments.filter(invoicePaymentFilter(reportInvoiceSources||state.invoices));}
 function financialSummary(){
   const startMonth=today().slice(0,7);
-  const paid=sum(state.payments,'amount');
-  const invoiced=sum(state.invoices,'total');
-  const receivable=state.invoices.reduce((a,inv)=>a+invoiceBalance(inv),0);
+  const paid=sum(recordedPayments(),'amount');
+  const invoiced=sum(state.invoices.filter(inv=>invoiceStatus(inv)!=='Cancelada'),'total');
+  const receivable=state.invoices.filter(inv=>invoiceStatus(inv)!=='Cancelada').reduce((a,inv)=>a+invoiceBalance(inv),0);
   const overdue=state.invoices.filter(inv=>invoiceStatus(inv)==='Vencida').reduce((a,inv)=>a+invoiceBalance(inv),0);
-  const ledger=buildCashLedger(state).rows.filter(x=>x.date), now=cashDate(new Date());
+  const ledger=buildCashLedger({...state,invoices:reportInvoiceSources||state.invoices}).rows.filter(x=>x.date), now=cashDate(new Date());
   const totals=cashLedgerSummary(ledger,'0000-01-01',now,now);
   const month=cashLedgerSummary(ledger,startMonth+'-01',now,now);
   const expenses=totals.expenses,monthIncome=month.income,monthExpenses=month.expenses;
@@ -496,7 +497,7 @@ function businessDayStats(){
   const overdueInvoices=state.invoices.filter(i=>invoiceStatus(i)==='Vencida');
   const pendingPurchases=state.purchases.filter(p=>purchaseBalance(p)>0);
   const overduePurchases=state.purchases.filter(p=>purchaseStatus(p)==='Vencida');
-  const paymentsToday=state.payments.filter(p=>String(p.date||'')===t).reduce((a,p)=>a+Number(p.amount||0),0);
+  const paymentsToday=recordedPayments().filter(p=>String(p.date||'')===t).reduce((a,p)=>a+Number(p.amount||0),0);
   const invoicesDueToday=state.invoices.filter(i=>invoiceBalance(i)>0 && String(i.dueDate||'')===t);
   const purchasesDueToday=state.purchases.filter(p=>purchaseBalance(p)>0 && String(p.dueDate||'')===t);
   return {t,tomorrow,f,o,q,todayServices,tomorrowServices,weekServices,pendingInvoices,overdueInvoices,pendingPurchases,overduePurchases,paymentsToday,invoicesDueToday,purchasesDueToday};
@@ -1322,8 +1323,8 @@ function renderModernHome(){
 }
 
 function kpis(){
-  const billed=sum(state.invoices,'total'), collected=sum(state.payments,'amount'), expenses=state.cashflow.filter(x=>x.type==='Gasto').reduce((a,x)=>a+Number(x.amount||0),0), payroll=sum(state.payroll,'net'), supp=sum(state.supplierPayments,'amount');
-  const balances=state.invoices.reduce((a,inv)=>a+invoiceBalance(inv),0);
+  const billed=sum(state.invoices.filter(inv=>invoiceStatus(inv)!=='Cancelada'),'total'), collected=sum(recordedPayments(),'amount'), expenses=state.cashflow.filter(x=>x.type==='Gasto').reduce((a,x)=>a+Number(x.amount||0),0), payroll=sum(state.payroll,'net'), supp=sum(state.supplierPayments,'amount');
+  const balances=state.invoices.filter(inv=>invoiceStatus(inv)!=='Cancelada').reduce((a,inv)=>a+invoiceBalance(inv),0);
   const todayServices=state.services.filter(s=>s.date===today()).length;
   const completed=state.services.filter(s=>String(s.status||'').toLowerCase()==='completado').length;
   const ops=operationalSummary();
@@ -1685,7 +1686,8 @@ function tables(){const i=industry();
   document.querySelectorAll('[data-paystub]').forEach(b=>b.onclick=()=>previewPaystub(b.dataset.paystub));
   document.querySelectorAll('[data-pay-retention]').forEach(b=>b.onclick=()=>markRetentionPaid(b.dataset.payRetention));
   renderBillingTable();
-  $('paymentsTable').innerHTML=table(['Fecha','Factura','Método','Monto','Balance factura','Nota','Acción'],state.payments.map(p=>{const inv=state.invoices.find(x=>x.id===p.invoiceId)||{};return `<tr><td>${esc(p.date)}</td><td>${esc(p.invoiceNumber)}</td><td>${esc(p.method)}</td><td>${money(p.amount)}</td><td>${inv.id?money(invoiceBalance(inv)):'—'}</td><td>${esc(p.note)}</td><td>${action('payments',p.id)}</td></tr>`;}));
+  const includesPayment=invoicePaymentFilter(state.invoices);
+  $('paymentsTable').innerHTML=table(['Fecha','Factura','Método','Monto','Balance factura','Nota','Acción'],state.payments.map(p=>{const inv=state.invoices.find(x=>x.id===p.invoiceId)||{};return `<tr><td>${esc(p.date)}</td><td>${esc(p.invoiceNumber)}</td><td>${esc(p.method)}</td><td>${money(p.amount)}</td><td>${inv.id?money(invoiceBalance(inv)):'—'}</td><td>${esc(p.note)}${includesPayment(p)?'':' <small class="muted">Excluido de caja: factura anulada o sin vínculo</small>'}</td><td>${action('payments',p.id)}</td></tr>`;}));
   let running=0;
   const cashRows=[...state.cashflow].sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))).map(x=>{running += (x.type==='Gasto'?-1:1)*Number(x.amount||0);return `<tr><td>${esc(x.date)}</td><td>${esc(x.type)}</td><td>${esc(x.concept)}</td><td>${money(x.amount)}</td><td><b>${money(running)}</b></td><td>${action('cashflow',x.id)}</td></tr>`;});
   $('cashTable').innerHTML=table(['Fecha','Tipo','Concepto','Monto','Balance','Acción'],cashRows);
@@ -1992,7 +1994,20 @@ async function markRetentionPaid(id){
   await add('cashflow',{sourceModule:'payrollRetentions',sourceId:r.id,date:paidAt,type:'Gasto',concept:`Pago retención ${r.type||''} · ${r.destination||''}`,amount:Number(r.amount||0),note:`Empleado: ${r.teamName||''} · Nómina: ${r.payrollId||''}`});
 }
 
-async function remove(c,id){if(confirm('¿Borrar registro?'))await deleteDoc(docPath(c,id));}
+async function remove(c,id){
+  if(c==='invoices'){
+    if(!confirm('¿Anular esta factura? Sus cobros saldrán de los totales y quedarán en el historial.'))return;
+    try{
+      const ref=docPath(c,id);
+      await runTransaction(db,async tx=>{
+        const invoice=await tx.get(ref);
+        if(invoice.exists())tx.update(ref,{status:'Cancelada',voidedAt:serverTimestamp(),updatedAt:serverTimestamp()});
+      });
+    }catch(error){alert('No se pudo anular la factura: '+error.message);}
+    return;
+  }
+  if(confirm('¿Borrar registro?'))await deleteDoc(docPath(c,id));
+}
 
 const EDIT_LABELS={
   name:'Nombre',phone:'Teléfono',email:'Email',city:'Ciudad',address:'Dirección',altName:'Contacto alterno',altPhone:'Teléfono alterno',altEmail:'Email alterno',tags:'Etiquetas',notes:'Notas',personalId:'Identificación personal ID',ssn:'Seguro Social',socialSecurity:'Seguro Social',driverLicense:'Licencia de conducir',assignedVehicleId:'Vehículo asignado',assignedVehicleName:'Vehículo asignado',
@@ -2708,7 +2723,7 @@ function previewPaystub(id){rememberPreviewOrigin();
   html+=`<table class="doc-table"><tr><th>Empleado</th><td>${esc(pmt.teamName)}</td></tr><tr><th>Fecha</th><td>${esc(pmt.date)}</td></tr><tr><th>Periodo</th><td>${esc(pmt.period)}</td></tr><tr><th>Bruto</th><td>${money(pmt.gross)}</td></tr><tr><th>Bonos / comisiones</th><td>${money(pmt.bonus)}</td></tr><tr><th>Retenciones</th><td>${money(payrollRetention(pmt))}</td></tr><tr><th>Adelantos</th><td>${money(payrollAdvance(pmt))}</td></tr><tr><th>Otros descuentos</th><td>${money(payrollOtherDeductions(pmt))}</td></tr><tr><th>Total descuentos</th><td>${money(payrollTotalDeductions(pmt))}</td></tr><tr><th>Neto pagado</th><td><b>${money(payrollNet(pmt))}</b></td></tr><tr><th>Método</th><td>${esc(pmt.method)}</td></tr></table>`;
   html+=docFooter(); state.previewHtml=html; $('reportPreview')&&($('reportPreview').innerHTML=html); closeReportWorkspace(); show('reports');
 }
-function preview(type){rememberPreviewOrigin();state.previewDocument=null;let title={executive:'REPORTE EJECUTIVO',finance:'REPORTE FINANCIERO',receivable:'CUENTAS POR COBRAR',invoices:'REPORTE DE FACTURAS',payments:'REPORTE DE COBROS',payroll:'REPORTE DE NÓMINA',retentions:'REPORTE DE RETENCIONES',suppliers:'REPORTE DE SUPLIDORES',services:'REPORTE DE SERVICIOS',quotes:'REPORTE DE COTIZACIONES',assetsClient:'ACTIVOS POR CLIENTE',assetsStatus:'ACTIVOS POR ESTADO',purchases:'COMPRAS Y CUENTAS POR PAGAR',ops:'REPORTE OPERACIONAL'}[type]||'REPORTE';let html=docHeader(title);if(type==='executive'){html+=`<table class="doc-table"><tr><th>Concepto</th><th>Total</th></tr><tr><td>Clientes</td><td>${state.clients.length}</td></tr><tr><td>Servicios</td><td>${state.services.length}</td></tr><tr><td>Facturado</td><td>${money(sum(state.invoices,'total'))}</td></tr><tr><td>Cobrado</td><td>${money(sum(state.payments,'amount'))}</td></tr><tr><td>Nómina pagada</td><td>${money(state.payroll.reduce((a,x)=>a+payrollNet(x),0))}</td></tr><tr><td>Suplidores pagados</td><td>${money(sum(state.supplierPayments,'amount'))}</td></tr></table>`;}else if(type==='finance'){const f=financialSummary();html+=`<table class="doc-table"><tr><th>Indicador</th><th>Total</th></tr><tr><td>Facturado</td><td>${money(f.invoiced)}</td></tr><tr><td>Cobrado</td><td>${money(f.paid)}</td></tr><tr><td>Por cobrar</td><td>${money(f.receivable)}</td></tr><tr><td>Vencido</td><td>${money(f.overdue)}</td></tr><tr><td>Gastos</td><td>${money(f.expenses)}</td></tr><tr><td>Caja neta</td><td>${money(f.net)}</td></tr><tr><td>Ingreso del mes</td><td>${money(f.monthIncome)}</td></tr><tr><td>Gasto del mes</td><td>${money(f.monthExpenses)}</td></tr><tr><td>Neto del mes</td><td>${money(f.monthNet)}</td></tr></table>`;}else if(type==='receivable'){const rows=state.invoices.filter(inv=>invoiceBalance(inv)>0 && invoiceStatus(inv)!=='Cancelada').map(inv=>`<tr><td>${esc(inv.number)}</td><td>${esc(inv.clientName)}</td><td>${esc(inv.dueDate||'—')}</td><td>${money(inv.total)}</td><td>${money(invoicePaid(inv))}</td><td>${money(invoiceBalance(inv))}</td><td>${esc(invoiceStatus(inv))}</td></tr>`).join('');html+=`<table class="doc-table"><tr><th>Factura</th><th>Cliente</th><th>Vence</th><th>Total</th><th>Pagado</th><th>Balance</th><th>Estado</th></tr>${rows}</table>`;}else if(type==='invoices'){html+=`<table class="doc-table"><tr><th>Factura</th><th>Cliente</th><th>Total</th><th>Pagado</th><th>Balance</th><th>Estado</th></tr>${state.invoices.map(x=>`<tr><td>${esc(x.number)}</td><td>${esc(x.clientName)}</td><td>${money(x.total)}</td><td>${money(invoicePaid(x))}</td><td>${money(invoiceBalance(x))}</td><td>${esc(invoiceStatus(x))}</td></tr>`).join('')}</table>`;}else if(type==='payments'){html+=`<table class="doc-table"><tr><th>Fecha</th><th>Factura</th><th>Método</th><th>Monto</th></tr>${state.payments.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.invoiceNumber)}</td><td>${esc(x.method)}</td><td>${money(x.amount)}</td></tr>`).join('')}</table>`;}else if(type==='payroll'){const bruto=sum(state.payroll,'gross'), bonos=sum(state.payroll,'bonus'), ret=state.payroll.reduce((a,x)=>a+payrollRetention(x),0), adv=state.payroll.reduce((a,x)=>a+payrollAdvance(x),0), desc=state.payroll.reduce((a,x)=>a+payrollOtherDeductions(x),0), neto=state.payroll.reduce((a,x)=>a+payrollNet(x),0);html+=`<table class="doc-table"><tr><th>Resumen</th><th>Total</th></tr><tr><td>Bruto</td><td>${money(bruto)}</td></tr><tr><td>Bonos / comisiones</td><td>${money(bonos)}</td></tr><tr><td>Retenciones</td><td>${money(ret)}</td></tr><tr><td>Adelantos</td><td>${money(adv)}</td></tr><tr><td>Otros descuentos</td><td>${money(desc)}</td></tr><tr><td>Neto pagado</td><td><b>${money(neto)}</b></td></tr></table><br><table class="doc-table"><tr><th>Fecha</th><th>Empleado</th><th>Periodo</th><th>Bruto</th><th>Retenciones</th><th>Otros desc.</th><th>Neto</th></tr>${state.payroll.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.teamName)}</td><td>${esc(x.period)}</td><td>${money(x.gross)}</td><td>${money(payrollRetention(x))}</td><td>${money(payrollAdvance(x)+payrollOtherDeductions(x))}</td><td>${money(payrollNet(x))}</td></tr>`).join('')}</table>`;}else if(type==='retentions'){const pending=retentionPendingAmount(), paid=retentionPaidAmount();html+=`<table class="doc-table"><tr><th>Resumen</th><th>Total</th></tr><tr><td>Retenciones pendientes</td><td>${money(pending)}</td></tr><tr><td>Retenciones pagadas</td><td>${money(paid)}</td></tr></table><br><table class="doc-table"><tr><th>Fecha</th><th>Empleado</th><th>Tipo</th><th>Destino</th><th>Monto</th><th>Estado</th><th>Fecha límite</th><th>Pagado</th></tr>${state.payrollRetentions.map(r=>`<tr><td>${esc(r.date)}</td><td>${esc(r.teamName)}</td><td>${esc(r.type)}</td><td>${esc(r.destination)}</td><td>${money(r.amount)}</td><td>${esc(retentionStatus(r))}</td><td>${esc(r.dueDate||'')}</td><td>${esc(r.paidAt||'')}</td></tr>`).join('')}</table>`;}else if(type==='retentions'){
+function preview(type){rememberPreviewOrigin();state.previewDocument=null;let title={executive:'REPORTE EJECUTIVO',finance:'REPORTE FINANCIERO',receivable:'CUENTAS POR COBRAR',invoices:'REPORTE DE FACTURAS',payments:'REPORTE DE COBROS',payroll:'REPORTE DE NÓMINA',retentions:'REPORTE DE RETENCIONES',suppliers:'REPORTE DE SUPLIDORES',services:'REPORTE DE SERVICIOS',quotes:'REPORTE DE COTIZACIONES',assetsClient:'ACTIVOS POR CLIENTE',assetsStatus:'ACTIVOS POR ESTADO',purchases:'COMPRAS Y CUENTAS POR PAGAR',ops:'REPORTE OPERACIONAL'}[type]||'REPORTE';let html=docHeader(title);if(type==='executive'){html+=`<table class="doc-table"><tr><th>Concepto</th><th>Total</th></tr><tr><td>Clientes</td><td>${state.clients.length}</td></tr><tr><td>Servicios</td><td>${state.services.length}</td></tr><tr><td>Facturado</td><td>${money(sum(state.invoices.filter(inv=>invoiceStatus(inv)!=='Cancelada'),'total'))}</td></tr><tr><td>Cobrado</td><td>${money(sum(recordedPayments(),'amount'))}</td></tr><tr><td>Nómina pagada</td><td>${money(state.payroll.reduce((a,x)=>a+payrollNet(x),0))}</td></tr><tr><td>Suplidores pagados</td><td>${money(sum(state.supplierPayments,'amount'))}</td></tr></table>`;}else if(type==='finance'){const f=financialSummary();html+=`<table class="doc-table"><tr><th>Indicador</th><th>Total</th></tr><tr><td>Facturado</td><td>${money(f.invoiced)}</td></tr><tr><td>Cobrado</td><td>${money(f.paid)}</td></tr><tr><td>Por cobrar</td><td>${money(f.receivable)}</td></tr><tr><td>Vencido</td><td>${money(f.overdue)}</td></tr><tr><td>Gastos</td><td>${money(f.expenses)}</td></tr><tr><td>Caja neta</td><td>${money(f.net)}</td></tr><tr><td>Ingreso del mes</td><td>${money(f.monthIncome)}</td></tr><tr><td>Gasto del mes</td><td>${money(f.monthExpenses)}</td></tr><tr><td>Neto del mes</td><td>${money(f.monthNet)}</td></tr></table>`;}else if(type==='receivable'){const rows=state.invoices.filter(inv=>invoiceBalance(inv)>0 && invoiceStatus(inv)!=='Cancelada').map(inv=>`<tr><td>${esc(inv.number)}</td><td>${esc(inv.clientName)}</td><td>${esc(inv.dueDate||'—')}</td><td>${money(inv.total)}</td><td>${money(invoicePaid(inv))}</td><td>${money(invoiceBalance(inv))}</td><td>${esc(invoiceStatus(inv))}</td></tr>`).join('');html+=`<table class="doc-table"><tr><th>Factura</th><th>Cliente</th><th>Vence</th><th>Total</th><th>Pagado</th><th>Balance</th><th>Estado</th></tr>${rows}</table>`;}else if(type==='invoices'){html+=`<table class="doc-table"><tr><th>Factura</th><th>Cliente</th><th>Total</th><th>Pagado</th><th>Balance</th><th>Estado</th></tr>${state.invoices.map(x=>`<tr><td>${esc(x.number)}</td><td>${esc(x.clientName)}</td><td>${money(x.total)}</td><td>${money(invoicePaid(x))}</td><td>${money(invoiceBalance(x))}</td><td>${esc(invoiceStatus(x))}</td></tr>`).join('')}</table>`;}else if(type==='payments'){html+=`<table class="doc-table"><tr><th>Fecha</th><th>Factura</th><th>Método</th><th>Monto</th></tr>${state.payments.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.invoiceNumber)}</td><td>${esc(x.method)}</td><td>${money(x.amount)}</td></tr>`).join('')}</table>`;}else if(type==='payroll'){const bruto=sum(state.payroll,'gross'), bonos=sum(state.payroll,'bonus'), ret=state.payroll.reduce((a,x)=>a+payrollRetention(x),0), adv=state.payroll.reduce((a,x)=>a+payrollAdvance(x),0), desc=state.payroll.reduce((a,x)=>a+payrollOtherDeductions(x),0), neto=state.payroll.reduce((a,x)=>a+payrollNet(x),0);html+=`<table class="doc-table"><tr><th>Resumen</th><th>Total</th></tr><tr><td>Bruto</td><td>${money(bruto)}</td></tr><tr><td>Bonos / comisiones</td><td>${money(bonos)}</td></tr><tr><td>Retenciones</td><td>${money(ret)}</td></tr><tr><td>Adelantos</td><td>${money(adv)}</td></tr><tr><td>Otros descuentos</td><td>${money(desc)}</td></tr><tr><td>Neto pagado</td><td><b>${money(neto)}</b></td></tr></table><br><table class="doc-table"><tr><th>Fecha</th><th>Empleado</th><th>Periodo</th><th>Bruto</th><th>Retenciones</th><th>Otros desc.</th><th>Neto</th></tr>${state.payroll.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.teamName)}</td><td>${esc(x.period)}</td><td>${money(x.gross)}</td><td>${money(payrollRetention(x))}</td><td>${money(payrollAdvance(x)+payrollOtherDeductions(x))}</td><td>${money(payrollNet(x))}</td></tr>`).join('')}</table>`;}else if(type==='retentions'){const pending=retentionPendingAmount(), paid=retentionPaidAmount();html+=`<table class="doc-table"><tr><th>Resumen</th><th>Total</th></tr><tr><td>Retenciones pendientes</td><td>${money(pending)}</td></tr><tr><td>Retenciones pagadas</td><td>${money(paid)}</td></tr></table><br><table class="doc-table"><tr><th>Fecha</th><th>Empleado</th><th>Tipo</th><th>Destino</th><th>Monto</th><th>Estado</th><th>Fecha límite</th><th>Pagado</th></tr>${state.payrollRetentions.map(r=>`<tr><td>${esc(r.date)}</td><td>${esc(r.teamName)}</td><td>${esc(r.type)}</td><td>${esc(r.destination)}</td><td>${money(r.amount)}</td><td>${esc(retentionStatus(r))}</td><td>${esc(r.dueDate||'')}</td><td>${esc(r.paidAt||'')}</td></tr>`).join('')}</table>`;}else if(type==='retentions'){
     rows.push(['Fecha','Empleado','Tipo','Destino','Monto','Estado','Fecha límite','Pagado','Referencia']); state.payrollRetentions.forEach(r=>rows.push([r.date,r.teamName,r.type,r.destination,r.amount,retentionStatus(r),r.dueDate||'',r.paidAt||'',r.reference||'']));
   }else if(type==='suppliers'){html+=`<table class="doc-table"><tr><th>Suplidor</th><th>Compras</th><th>Pagado</th><th>Balance</th></tr>${state.suppliers.map(x=>`<tr><td>${esc(x.name)}</td><td>${money(supplierPurchasesTotal(x.id))}</td><td>${money(supplierPaid(x.id))}</td><td>${money(supplierBalance(x.id))}</td></tr>`).join('')}</table>`;}else if(type==='purchases'){html+=`<table class="doc-table"><tr><th>Fecha</th><th>Suplidor</th><th>Concepto</th><th>Total</th><th>Pagado</th><th>Balance</th><th>Estado</th></tr>${state.purchases.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.supplierName)}</td><td>${esc(x.concept)}</td><td>${money(x.total)}</td><td>${money(purchasePaid(x.id))}</td><td>${money(purchaseBalance(x))}</td><td>${esc(purchaseStatus(x))}</td></tr>`).join('')}</table>`;}else if(type==='ops'){const o=operationalSummary();html+=`<table class="doc-table"><tr><th>Indicador</th><th>Total</th></tr><tr><td>Empleados activos</td><td>${o.employees}</td></tr><tr><td>Nómina pendiente</td><td>${money(o.payrollDue)}</td></tr><tr><td>Suplidores</td><td>${o.suppliers}</td></tr><tr><td>Compras registradas</td><td>${o.purchases}</td></tr><tr><td>Cuentas por pagar</td><td>${money(o.purchaseDebt)}</td></tr><tr><td>Compras vencidas</td><td>${money(o.overduePurchases)}</td></tr></table>`;}else if(type==='quotes'){const rows=state.quotes.map(q=>{const t=quoteTotals(q);return `<tr><td>${esc(q.number)}</td><td>${esc(q.clientName)}</td><td>${esc(q.validUntil||'—')}</td><td>${money(t.total)}</td><td>${esc(quoteStatus(q))}</td></tr>`;}).join('');html+=`<table class="doc-table"><tr><th>Cotización</th><th>Cliente</th><th>Válida</th><th>Total</th><th>Estado</th></tr>${rows}</table>`;}else if(type==='assetsClient'){html+=`<table class="doc-table"><tr><th>Cliente</th><th>Activo</th><th>Categoría</th><th>Ubicación</th><th>Estado</th></tr>${state.assets.map(a=>`<tr><td>${esc(a.clientName||'Sin cliente')}</td><td>${esc(assetName(a))}</td><td>${esc(assetCategory(a))}</td><td>${esc(assetLocation(a))}</td><td>${esc(assetStatus(a))}</td></tr>`).join('')}</table>`;}else if(type==='assetsStatus'){const groups={};state.assets.forEach(a=>{const st=assetStatus(a);groups[st]=(groups[st]||0)+1;});html+=`<table class="doc-table"><tr><th>Estado</th><th>Cantidad</th></tr>${Object.entries(groups).map(([st,c])=>`<tr><td>${esc(st)}</td><td>${c}</td></tr>`).join('')}</table>`;}else{html+=`<table class="doc-table"><tr><th>Fecha</th><th>Cliente</th><th>Activo</th><th>Servicio</th><th>Monto</th></tr>${state.services.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.clientName)}</td><td>${esc(x.assetName||'')}</td><td>${esc(serviceTitle(x))}</td><td>${money(serviceAmount(x))}</td></tr>`).join('')}</table>`;}html+=docFooter();state.previewHtml=html;$('reportPreview').innerHTML=html;closeReportWorkspace();}
 
@@ -2785,7 +2800,7 @@ async function saveSettings(){const p={...profile()};['businessName','slogan','p
 function reportRows(type){
   const rows=[];
   if(type==='executive'){
-    rows.push(['Concepto','Total'],['Clientes',state.clients.length],['Servicios',state.services.length],['Facturado',sum(state.invoices,'total')],['Cobrado',sum(state.payments,'amount')],['Nómina pagada',state.payroll.reduce((a,x)=>a+payrollNet(x),0)],['Suplidores pagados',sum(state.supplierPayments,'amount')]);
+    rows.push(['Concepto','Total'],['Clientes',state.clients.length],['Servicios',state.services.length],['Facturado',sum(state.invoices.filter(inv=>invoiceStatus(inv)!=='Cancelada'),'total')],['Cobrado',sum(recordedPayments(),'amount')],['Nómina pagada',state.payroll.reduce((a,x)=>a+payrollNet(x),0)],['Suplidores pagados',sum(state.supplierPayments,'amount')]);
   }else if(type==='finance'){
     const f=financialSummary(); rows.push(['Indicador','Total'],['Facturado',f.invoiced],['Cobrado',f.paid],['Por cobrar',f.receivable],['Vencido',f.overdue],['Gastos',f.expenses],['Caja neta',f.net],['Ingreso del mes',f.monthIncome],['Gasto del mes',f.monthExpenses],['Neto del mes',f.monthNet]);
   }else if(type==='receivable'){
@@ -3125,8 +3140,11 @@ function inReportRange(row,type){
   const d=String(reportDateOf(row,type)||'').slice(0,10); if(!d) return false;
   if(from && d<from) return false; if(to && d>to) return false; return true;
 }
+let reportInvoiceSources=null;
 function withFilteredState(type,fn){
   const old={services:state.services,quotes:state.quotes,followups:state.followups,invoices:state.invoices,payments:state.payments,payroll:state.payroll,payrollRetentions:state.payrollRetentions,purchases:state.purchases,supplierPayments:state.supplierPayments,cashflow:state.cashflow,assets:state.assets};
+  const previousInvoiceSources=reportInvoiceSources;
+  reportInvoiceSources=old.invoices;
   try{
     state.services=old.services.filter(x=>inReportRange(x,'services'));
     state.quotes=old.quotes.filter(x=>inReportRange(x,'quotes'));
@@ -3139,7 +3157,7 @@ function withFilteredState(type,fn){
     state.supplierPayments=old.supplierPayments.filter(x=>inReportRange(x,'supplierPayments'));
     state.cashflow=old.cashflow.filter(x=>inReportRange(x,'cashflow'));
     return fn();
-  }finally{Object.assign(state,old);}
+  }finally{reportInvoiceSources=previousInvoiceSources;Object.assign(state,old);}
 }
 function selectedReportPeriodHtml(){const {from,to}=reportRange();return (from||to)?`<p><b>Periodo:</b> ${esc(from||'Inicio')} al ${esc(to||'Hoy')}</p>`:'';}
 function previewFollowupsReport(){
@@ -3409,12 +3427,12 @@ function cashWeekBounds(reference=new Date()){
   return {start:iso(start),end:iso(end),startDate:start,endDate:end};
 }
 function cashSigned(x){return (String(x.type||'').toLowerCase()==='gasto'?-1:1)*Number(x.amount||0);}
-function cashCurrentBalance(){return cashLedgerSummary(buildCashLedger(state).rows,'0000-01-01','9999-12-31',cashDate(new Date())).current;}
+function cashCurrentBalance(){return cashLedgerSummary(buildCashLedger({...state,invoices:reportInvoiceSources||state.invoices}).rows,'0000-01-01','9999-12-31',cashDate(new Date())).current;}
 function cashWeekData(){
   const f=v66Filter('cashflow'), b=cashWeekBounds(new Date(cashDate(new Date())+'T12:00:00'));
   const year=cashDate(new Date()).slice(0,4),yearStart=year+'-01-01',yearEnd=year+'-12-31';
   const start=(f.from||b.start)<yearStart?yearStart:(f.from||b.start),end=(f.to||b.end)>yearEnd?yearEnd:(f.to||b.end);
-  const ledger=buildCashLedger(state), summary=cashLedgerSummary(ledger.rows,start,end,cashDate(new Date()));
+  const ledger=buildCashLedger({...state,invoices:reportInvoiceSources||state.invoices}), summary=cashLedgerSummary(ledger.rows,start,end,cashDate(new Date()));
   const days=[];
   const first=new Date(start+'T12:00:00Z'),last=new Date(end+'T12:00:00Z');
   // Keep custom long periods readable; the ledger below retains every movement.
@@ -3451,7 +3469,7 @@ function renderCashflowModule(){
       <footer class="cf-table-note">Los filtros de búsqueda y tipo aplican al detalle. El resumen conserva los totales del período.</footer>
     </section>
     <details class="cf-panel cf-daily"><summary>Cuadre diario <span>${w.days.length} días</span></summary>${table(['Día','Saldo inicial','Entradas','Salidas','Neto','Saldo al cierre'],dayRows)}${w.days.length===366?'<p>Vista limitada a 366 días. El resumen incluye todo el período.</p>':''}</details>
-    <details class="cf-panel cf-audit"><summary>Conciliación del historial <span>${w.ledger.issues.length?`${w.ledger.issues.length} por revisar`:'Sin incidencias detectadas'}</span></summary><div class="cf-audit-body"><p>El saldo es contable según los registros de la aplicación; requiere conciliación con las cuentas bancarias.</p><div class="cf-audit-totals">${metric('Registro anterior de caja',oldBalance,'Saldo hasta hoy')}${metric('Saldo por registros de origen',w.current,'Cobros, pagos y movimientos manuales')}${metric('Diferencia de conciliación',Math.round((w.current-oldBalance)*100)/100,'Revisar movimientos históricos')}</div>${w.ledger.issues.length?table(['Fecha','Concepto','Monto','Revisión'],w.ledger.issues.map(x=>`<tr><td>${esc(x.date||'Sin fecha')}</td><td>${esc(x.concept)}</td><td>${money(x.amount)}</td><td>${esc(x.reason)}</td></tr>`)):'<p>No se detectaron movimientos sin coincidencia.</p>'}<p>Los históricos sin coincidencia permanecen incluidos. Los vinculados sin origen y sin fecha válida se excluyen.</p></div></details>
+    <details class="cf-panel cf-audit"><summary>Conciliación del historial <span>${w.ledger.issues.length?`${w.ledger.issues.length} por revisar`:'Sin incidencias detectadas'}</span></summary><div class="cf-audit-body"><p>El saldo es contable según los registros de la aplicación; requiere conciliación con las cuentas bancarias.</p><div class="cf-audit-totals">${metric('Registro anterior de caja',oldBalance,'Saldo hasta hoy')}${metric('Saldo por registros de origen',w.current,'Cobros, pagos y movimientos manuales')}${metric('Diferencia de conciliación',Math.round((w.current-oldBalance)*100)/100,'Revisar movimientos históricos')}</div>${w.ledger.issues.length?table(['Fecha','Concepto','Monto','Revisión'],w.ledger.issues.map(x=>`<tr><td>${esc(x.date||'Sin fecha')}</td><td>${esc(x.concept)}</td><td>${money(x.amount)}</td><td>${esc(x.reason)}</td></tr>`)):'<p>No se detectaron movimientos sin coincidencia.</p>'}<p>Los cobros de facturas anuladas o sin vínculo se conservan aquí para revisión y se excluyen de los totales.</p></div></details>
   </div>`;
   v66BindToolbar('cashflow');
   box.querySelectorAll('[data-cash-period]').forEach(button=>button.onclick=()=>{const f=v66Filter('cashflow'),now=cashDate(new Date()),week=cashWeekBounds(new Date(now+'T12:00:00'));f.from=button.dataset.cashPeriod==='month'?now.slice(0,7)+'-01':week.start;f.to=button.dataset.cashPeriod==='month'?now:week.end;tables();});
@@ -3465,7 +3483,8 @@ function v66RenderSimpleTables(){
   render('teamTable','team','Buscar equipo','Nombre, teléfono, email, rol, licencia, últimos 4...', ['Nombre','Contacto','Rol','Estado','Asignado','Acción'], t=>`<tr><td><b>${esc(t.name)}</b><br><span class="muted">${esc(t.personalId||'')} ${maskSSN(t.ssn)?'· '+esc(maskSSN(t.ssn)):''}</span></td><td>${esc(t.phone)}<br>${esc(t.email)}</td><td>${esc(t.role)}</td><td>${esc(t.status||'Activo')}</td><td>${esc(t.assignedVehicleName||'')}</td><td><div class="actions"><button data-employee-access="${t.id}" type="button">Perfil / Portal / PIN</button>${action('team',t.id)}</div></td></tr>`, state.team,{dates:true,status:true});
   render('suppliersTable','suppliers','Buscar suplidores','Nombre, contacto, teléfono, categoría...', ['Suplidor','Contacto','Categoría','Crédito','Balance','Acción'], s=>`<tr><td><b>${esc(s.name)}</b><br><span class="muted">${esc(s.email||'')}</span></td><td>${esc(s.phone)}<br>${esc(s.contact||'')}</td><td>${esc(s.category||'')}</td><td>${money(s.creditLimit)}</td><td><b>${money(supplierBalance(s.id))}</b></td><td>${action('suppliers',s.id)}</td></tr>`, state.suppliers,{dates:false,status:false});
   render('purchasesTable','purchases','Buscar compras / CxP','Suplidor, referencia, concepto, estado, fecha...', ['Fecha','Suplidor','Concepto','Vence','Total','Pagado','Balance','Estado','Acción'], p=>`<tr><td>${esc(p.date)}</td><td>${esc(p.supplierName)}</td><td><b>${esc(p.number||p.reference||'')}</b><br><span class="muted">${esc(p.concept)}</span></td><td>${esc(p.dueDate||'—')}</td><td>${money(p.total)}</td><td>${money(purchasePaid(p.id))}</td><td><b>${money(purchaseBalance(p))}</b></td><td>${statusChip(purchaseStatus(p))}</td><td><button type="button" data-purchase-print="${esc(p.id)}">Imprimir orden</button>${action('purchases',p.id)}</td></tr>`, state.purchases,{dates:true,status:true});
-  render('paymentsTable','payments','Buscar cobros','Factura, método, nota, fecha, monto...', ['Fecha','Factura','Método','Monto','Balance factura','Nota','Acción'], p=>{const inv=state.invoices.find(x=>x.id===p.invoiceId)||{};return `<tr><td>${esc(p.date)}</td><td>${esc(p.invoiceNumber)}</td><td>${esc(p.method)}</td><td>${money(p.amount)}</td><td>${inv.id?money(invoiceBalance(inv)):'—'}</td><td>${esc(p.note)}</td><td>${action('payments',p.id)}</td></tr>`;}, state.payments,{dates:true,status:false});
+  const includesPayment=invoicePaymentFilter(state.invoices);
+  render('paymentsTable','payments','Buscar cobros','Factura, método, nota, fecha, monto...', ['Fecha','Factura','Método','Monto','Balance factura','Nota','Acción'], p=>{const inv=state.invoices.find(x=>x.id===p.invoiceId)||{};return `<tr><td>${esc(p.date)}</td><td>${esc(p.invoiceNumber)}</td><td>${esc(p.method)}</td><td>${money(p.amount)}</td><td>${inv.id?money(invoiceBalance(inv)):'—'}</td><td>${esc(p.note)}${includesPayment(p)?'':' <small class="muted">Excluido de caja: factura anulada o sin vínculo</small>'}</td><td>${action('payments',p.id)}</td></tr>`;}, state.payments,{dates:true,status:false});
   renderCashflowModule();
   render('supplierPaymentsTable','supplierPayments','Buscar pagos a suplidores','Suplidor, compra, método, fecha...', ['Fecha','Suplidor','Compra / Aplicación','Método','Monto','Nota','Acción'], p=>{const alloc=paymentAllocations(p);const applied=alloc.reduce((a,x)=>a+Number(x.amount||0),0);const label=p.purchaseNumber|| (alloc.length?`General · ${alloc.length} compra(s) · ${money(applied)} aplicado`:'General');return `<tr><td>${esc(p.date)}</td><td>${esc(p.supplierName)}</td><td>${esc(label)}</td><td>${esc(p.method)}</td><td>${money(p.amount)}</td><td>${esc(p.note)}</td><td>${action('supplierPayments',p.id)}</td></tr>`;}, state.supplierPayments,{dates:true,status:false});
   render('payrollTable','payroll','Buscar nómina','Empleado, periodo, método, fecha...', ['Fecha','Empleado','Periodo','Bruto','Deducciones','Neto','Acción'], p=>`<tr><td>${esc(p.date)}</td><td>${esc(p.teamName)}</td><td>${esc(p.period||'')}</td><td>${money(p.gross)}</td><td>${money(p.totalDeductions)}</td><td><b>${money(p.net)}</b></td><td><div class="actions"><button data-paystub="${p.id}" type="button">PDF</button>${action('payroll',p.id)}</div></td></tr>`, state.payroll,{dates:true,status:false});
@@ -3600,9 +3619,9 @@ openDashboardAction=v75OpenDashboardAction;
 const __v75Kpis=kpis;
 kpis=function(){
   __v75Kpis();
-  const billed=sum(state.invoices,'total');
-  const collected=sum(state.payments,'amount');
-  const balances=state.invoices.reduce((a,inv)=>a+invoiceBalance(inv),0);
+  const billed=sum(state.invoices.filter(inv=>invoiceStatus(inv)!=='Cancelada'),'total');
+  const collected=sum(recordedPayments(),'amount');
+  const balances=state.invoices.filter(inv=>invoiceStatus(inv)!=='Cancelada').reduce((a,inv)=>a+invoiceBalance(inv),0);
   const q=quoteSummary();
   const fu=followupSummary();
   const cards=[
