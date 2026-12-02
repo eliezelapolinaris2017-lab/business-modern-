@@ -2831,6 +2831,16 @@ async function cancelInvoiceInventory(id){
 
 let stopPurchaseInventory;
 let currentInventoryRows=[];
+function refreshInventoryMaterialPicker(){
+  const select=$('inventoryExistingMaterial');
+  const previous=select.value;
+  const normalize=value=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
+  const search=normalize($('inventoryMaterialSearch').value);
+  const matches=currentInventoryRows.filter(row=>row.id===previous||normalize(row.name).includes(search));
+  select.replaceChildren(new Option('Crear material nuevo',''),...matches.map(row=>
+    new Option(`${row.name} · ${row.units/1000} ${row.unit}`,row.id)));
+  select.value=matches.some(row=>row.id===previous)?previous:'';
+}
 function syncPurchaseInventory(){
   const list=$('inventoryReceiptList');
   if(!auth.currentUser || state.activeView!=='inventory' || lockedModule('inventory')){
@@ -2841,9 +2851,11 @@ function syncPurchaseInventory(){
     return;
   }
   if(stopPurchaseInventory)return;
+  refreshInventoryMaterialPicker();
   list.textContent='Cargando existencias…';
   stopPurchaseInventory=onSnapshot(colPath('inventory'),snapshot=>{
     const stock=currentInventoryRows=stockRows(snapshot);
+    refreshInventoryMaterialPicker();
     list.innerHTML=stock.length?table(['Material','Disponibles','Costo promedio','Acciones'],stock.map(row=>
       `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td><td><button type="button" data-stock-action="receive" data-stock-id="${esc(row.id)}">Registrar compra</button> <button type="button" data-stock-action="remove" data-stock-id="${esc(row.id)}">Registrar salida</button> <button type="button" data-stock-action="revalue" data-stock-id="${esc(row.id)}">Editar costo</button></td></tr>`)):'Todavía no hay materiales registrados.';
   },error=>{list.textContent='Inventario no disponible: '+error.message;});
@@ -2866,10 +2878,25 @@ function bindInventoryReceipts(){
   let removing=false;
   let revaluing=false;
   const quantityLabel=$('inventoryReceiptQuantityLabel');
+  const picker=$('inventoryMaterialPicker');
+  const materialSearch=$('inventoryMaterialSearch');
+  const materialSelect=$('inventoryExistingMaterial');
+  function selectStock(stock){
+    selectedStock=stock;
+    form.elements.material.value=stock?.name||'';
+    form.elements.material.readOnly=Boolean(stock);
+    unitField.value=stock?.unit||'unidad';
+    unitField.disabled=Boolean(stock);
+  }
+  materialSearch.oninput=refreshInventoryMaterialPicker;
+  materialSelect.onchange=()=>selectStock(currentInventoryRows.find(row=>row.id===materialSelect.value)||null);
+
   function resetMovement(){
     selectedStock=null;
     removing=revaluing=false;
     form.reset();
+    picker.hidden=false;
+    refreshInventoryMaterialPicker();
     quantityLabel.hidden=form.elements.quantity.disabled=false;
     form.elements.material.readOnly=false;
     unitField.disabled=false;
@@ -2887,14 +2914,11 @@ function bindInventoryReceipts(){
     const stock=currentInventoryRows.find(row=>row.id===action.dataset.stockId);
     if(!stock)return;
     resetMovement();
-    selectedStock=stock;
+    picker.hidden=true;
+    selectStock(stock);
     removing=action.dataset.stockAction==='remove';
     revaluing=action.dataset.stockAction==='revalue';
     quantityLabel.hidden=form.elements.quantity.disabled=revaluing;
-    form.elements.material.value=stock.name;
-    form.elements.material.readOnly=true;
-    unitField.value=stock.unit;
-    unitField.disabled=true;
     costLabel.hidden=removing;
     form.elements.cost.disabled=removing;
     form.elements.reference.required=removing||revaluing;
