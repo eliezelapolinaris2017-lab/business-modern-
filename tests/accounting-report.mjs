@@ -29,13 +29,16 @@ assert.doesNotMatch(JSON.stringify(report), /PRIVATE|clientName|signature|addres
 assert.throws(() => buildAccountingReport(data, '2026-99'), /mes válido/);
 console.log('Portal contable: importes, meses, caja y privacidad correctos.');
 
-const discountedInvoice = {...data.invoices[0], total:101.50, discount:10, directCost:55};
-const profits = buildAccountingReport({...data, invoices:[
+const discountedInvoice = {...data.invoices[0], total:101.50, discount:10, directCost:55,
+  items:[{qty:1, price:70, discount:10, laborCategory:'installation', description:'PRIVATE DESCRIPTION'},
+    {qty:1, price:30, description:'PRIVATE MATERIAL'}]};
+const laborReport = buildAccountingReport({...data, invoices:[
   discountedInvoice,
-  {...discountedInvoice, directCost:null},
-  {...discountedInvoice, directCost:0},
-  {...discountedInvoice, directCost:95}
+  {...discountedInvoice, status:'Cancelada'},
+  {...discountedInvoice, items:[]}
 ]}, '2026-11');
-assert.deepEqual(profits.invoices.map(row => row.grossProfit), [3500, null, 9000, -500]);
-assert.equal(profits.totals.invoicedBeforeTax, 36000);
-assert.doesNotMatch(JSON.stringify(profits), /PRIVATE|clientName|signature|address/);
+assert.deepEqual(laborReport.invoices.map(row => row.laborRevenue), [6000, 0]);
+assert.equal(laborReport.laborTotal, 6000);
+assert.equal(laborReport.laborSummary.filter(row => row.amount > 0).length, 1);
+assert.equal(laborReport.totals.invoicedBeforeTax, 18000);
+assert.doesNotMatch(JSON.stringify(laborReport), /PRIVATE|clientName|signature|address|directCost|grossProfit/);

@@ -8,7 +8,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js';
 import {firebaseConfig} from '../firebase-config.js';
 import {cashDate} from '../cash-ledger.js';
-import {buildAccountingReport, validMonth} from './report.mjs';
+import {buildAccountingReport, validMonth} from './report.mjs?v=2';
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -200,6 +200,13 @@ function renderReport(report) {
     metrics.append(card);
   }
   container.append(metrics, element('p', 'La facturación menos compras excluye otros gastos. El resultado de caja usa los movimientos registrados en Nexus Suite.'));
+  if (report.laborSummary) {
+    renderTable(container, 'Ganancias de labor · ' + money(report.laborTotal), report.laborSummary, [
+      ['Tipo de trabajo', row => row.label], ['Labor facturada', row => money(row.amount)]
+    ]);
+  } else {
+    container.append(element('p', 'El resumen de labor estará disponible cuando Oasis actualice este mes.'));
+  }
   const numberDate = [['Número', r => r.number], ['Fecha', r => r.date]];
   const monetary = [['Subtotal', r => money(r.subtotal)], ['IVU', r => money(r.tax)], ['Total', r => money(r.total)]];
   const status = ['Estado', r => r.status];
@@ -208,8 +215,7 @@ function renderReport(report) {
     ['Facturado sin IVU', r => money(r.netRevenue ?? r.total - r.tax)],
     ['IVU', r => money(r.tax)],
     ['Total', r => money(r.total)],
-    ['Costo directo', r => r.directCost == null ? 'Sin costo registrado' : money(r.directCost)],
-    ['Ganancia bruta', r => r.grossProfit == null ? 'Pendiente de costo' : money(r.grossProfit)]
+    ['Labor facturada', r => r.laborRevenue == null ? '—' : money(r.laborRevenue)]
   ];
   renderTable(container, 'Facturas', report.invoices, [...numberDate, ...invoiceMoney, status], 'Factura');
   renderTable(container, 'Compras', report.purchases, [...numberDate, supplier, ...monetary, status], 'Compra');

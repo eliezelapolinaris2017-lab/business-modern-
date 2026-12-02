@@ -1,3 +1,4 @@
+import {laborCategories, summarizeInvoiceLabor} from '../invoice-labor.js?v=4';
 import {buildCashLedger, cashDate} from '../cash-ledger.js';
 
 export const validMonth = value => /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
@@ -18,13 +19,16 @@ export function buildAccountingReport(data, month) {
   const active = row => !['Cancelada', 'Cancelado', 'Anulada', 'Anulado', 'Borrador'].includes(row.status);
   const suppliers = new Map(data.suppliers.map(row => [row.id, row.name]));
   const supplier = row => String(suppliers.get(row.supplierId) || row.supplierName || 'Suplidor sin identificar').slice(0, 150);
+  const labor = summarizeInvoiceLabor(data.invoices, month);
+  const laborByInvoice = new Map(labor.rows.map(row => [row.invoice, row.cents]));
+  const laborSummary = Object.entries(laborCategories).map(([key, label]) => ({
+    label, amount:labor.categories[key]
+  }));
   const invoices = data.invoices.filter(inMonth).filter(active).map(row => {
     const document = accountingDocument(row);
     const discount = cents(row.discount);
     const netRevenue = row.total == null ? document.subtotal - discount : document.total - document.tax;
-    const directCost = typeof row.directCost === 'number' && row.directCost >= 0
-      && Number.isSafeInteger(Math.round(row.directCost * 100)) ? cents(row.directCost) : null;
-    return {...document, discount, netRevenue, directCost, grossProfit:directCost === null ? null : netRevenue - directCost};
+    return {...document, discount, netRevenue, laborRevenue:laborByInvoice.get(row) || 0};
   });
   const purchases = data.purchases.filter(inMonth).filter(active).map(row => ({
     ...accountingDocument(row), supplier:supplier(row)
@@ -42,7 +46,7 @@ export function buildAccountingReport(data, month) {
   const monthlyCash = ledger.rows.filter(inMonth);
   const cashIn = monthlyCash.filter(row => row.type === 'Ingreso').reduce((total, row) => total + row.signedCents, 0);
   const cashOut = -monthlyCash.filter(row => row.type === 'Gasto').reduce((total, row) => total + row.signedCents, 0);
-  return {month, invoices, purchases, contracts, supplierPayments, totals:{
+  return {month, laborSummary, laborTotal:labor.total, invoices, purchases, contracts, supplierPayments, totals:{
     invoiced:sum(invoices, 'total'), invoicedBeforeTax:sum(invoices, 'netRevenue'),
     collected:data.payments.filter(inMonth).reduce((total, row) => total + cents(row.amount), 0),
     purchased:sum(purchases, 'total'), paidToSuppliers:sum(supplierPayments, 'amount'),
