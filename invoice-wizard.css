@@ -122,3 +122,41 @@
   .invoice-wizard .wizard-review-client { grid-template-columns: minmax(0, 1fr); }
   .invoice-wizard .wizard-description, .invoice-wizard .wizard-description + label { grid-column: 1 / -1; }
 }
+
+.payment-wizard {
+  --wizard-blue: #0963ce;
+  --wizard-ink: #15273e;
+  --wizard-muted: #4e647c;
+  --wizard-border: #d8e5f1;
+  padding: clamp(14px, 3vw, 24px);
+  border: 1px solid var(--wizard-border);
+  border-radius: 16px;
+  background: #f8fbff;
+}
+.payment-wizard .invoice-steps { margin-bottom: 4px; }
+.payment-wizard-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.payment-wizard-panel .wide { grid-column: 1 / -1; }
+.payment-wizard-review dl { margin: 0; display: grid; gap: 8px; }
+.payment-wizard-review dl div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--wizard-border); }
+.payment-wizard-review dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.payment-wizard-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.payment-wizard-actions .primary { margin-left: auto; }
+.supplier-reconcile { margin: 10px 0; }
+#appShell #reports .report-dashboard .report-center-tools { display: grid; grid-template-columns: 1.4fr repeat(4, minmax(0, 1fr)); gap: 12px; }
+.report-dashboard .report-center-tools label { display: grid; gap: 5px; align-content: start; }
+#appShell #reports .report-dashboard .report-center-tools select { width: 100%; height: 44px; }
+#appShell #reports .report-dashboard .report-scroll-box {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  height: auto; max-height: none; overflow: visible; background: transparent; border: 0; padding: 0;
+}
+#appShell #reports .report-dashboard .report-option { border: 1px solid #d8e5f1; min-height: 46px; }
+.report-selection-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-top: 1px solid #d8e5f1; margin-top: 14px; padding-top: 12px; }
+#appShell #reports .report-selection-bar .report-selected-actions { margin: 0; }
+@media (max-width: 850px) {
+  #appShell #reports .report-dashboard .report-center-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #appShell #reports .report-dashboard .report-center-tools label:first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .payment-wizard-panel { grid-template-columns: minmax(0, 1fr); }
+  #appShell #reports .report-dashboard .report-scroll-box { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
