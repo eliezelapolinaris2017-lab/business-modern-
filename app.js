@@ -2706,7 +2706,7 @@ async function readStock(){
   return stockRows(await getDocs(colPath('inventory')));
 }
 function stockRows(snap){
-  return snap.docs.map(row=>({id:row.id,...row.data()})).sort((a,b)=>a.name.localeCompare(b.name,'es'));
+  return snap.docs.map(row=>({id:row.id,...row.data()})).filter(row=>!row.archivedAt).sort((a,b)=>a.name.localeCompare(b.name,'es'));
 }
 function bindInvoiceMaterials(editing){
   editing.materials=[];
@@ -2756,7 +2756,7 @@ function bindInvoiceMaterials(editing){
           const name=existing?.name||field('name').value.trim();
           const id=existing?.id||inventoryIdentity(name,unit);
           if(editing.materials.some(line=>line.id===id))throw Error('Quita la partida anterior para cambiar su cantidad.');
-          if(!existing&&stock.some(row=>row.id===id))throw Error('El material ya existe. Selecciónalo en el buscador.');
+          if(!existing&&stock.some(row=>inventoryIdentity(row.name,row.unit)===id||row.id===id))throw Error('El material ya existe. Selecciónalo en el buscador.');
           const used=inventoryQuantity(field('used').value);
           const received=existing?0:inventoryQuantity(field('received').value);
           const unitCost=existing?0:inventoryCents(field('cost').value);
@@ -2786,6 +2786,8 @@ async function saveInvoiceWithInventory(payload,materials){
     const snapshots=await Promise.all(refs.map(ref=>tx.get(ref)));
     materials.forEach((line,index)=>{
       const saved=snapshots[index].data();
+      if(saved?.archivedAt)throw Error(line.name+' está archivado. Quita el material de la factura.');
+      if(saved&&saved.name!==line.name)throw Error('Cambió el nombre de '+line.name+'. Vuelve a seleccionar el material.');
       if(line.received&&saved)throw Error(line.name+' ya existe. Selecciónalo desde el buscador.');
       if(!line.received&&!saved)throw Error(line.name+' ya no está disponible.');
       const current=saved||receiveStock({name:line.name,unit:line.unit,units:0,value:0},line.received,line.unitCost);
@@ -2862,7 +2864,7 @@ function syncPurchaseInventory(){
     const stock=currentInventoryRows=stockRows(snapshot);
     refreshInventoryMaterialPicker();
     list.innerHTML=stock.length?table(['Material','Disponibles','Costo promedio','Acciones'],stock.map(row=>
-      `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td><td><button type="button" data-stock-action="receive" data-stock-id="${esc(row.id)}">Registrar compra</button> <button type="button" data-stock-action="remove" data-stock-id="${esc(row.id)}">Registrar salida</button> <button type="button" data-stock-action="revalue" data-stock-id="${esc(row.id)}">Editar costo</button></td></tr>`)):'Todavía no hay materiales registrados.';
+      `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td><td><button type="button" data-stock-action="receive" data-stock-id="${esc(row.id)}">Registrar compra</button> <button type="button" data-stock-action="remove" data-stock-id="${esc(row.id)}">Registrar salida</button> <button type="button" data-stock-action="revalue" data-stock-id="${esc(row.id)}">Editar costo</button> <button type="button" data-stock-action="rename" data-stock-id="${esc(row.id)}">Editar nombre</button> <button type="button" data-stock-action="archive" data-stock-id="${esc(row.id)}">Archivar</button></td></tr>`)):'Todavía no hay materiales registrados.';
   },error=>{list.textContent='Inventario no disponible: '+error.message;});
 }
 
@@ -2882,6 +2884,7 @@ function bindInventoryReceipts(){
   let selectedStock=null;
   let removing=false;
   let revaluing=false;
+  let renaming=false;
   const quantityLabel=$('inventoryReceiptQuantityLabel');
   const picker=$('inventoryMaterialPicker');
   const materialSearch=$('inventoryMaterialSearch');
@@ -2909,7 +2912,9 @@ function bindInventoryReceipts(){
 
   function resetMovement(){
     selectedStock=null;
-    removing=revaluing=false;
+    removing=revaluing=renaming=false;
+    referenceLabel.hidden=form.elements.reference.disabled=false;
+    unitField.closest('label').hidden=false;
     form.reset();
     picker.hidden=false;
     refreshInventoryMaterialPicker();
@@ -2924,25 +2929,45 @@ function bindInventoryReceipts(){
     button.textContent='Registrar entrada';
     errorMessage.textContent='';
   }
-  $('inventoryReceiptList').addEventListener('click',event=>{
+  $('inventoryReceiptList').addEventListener('click',async event=>{
     const action=event.target.closest('[data-stock-action]');
-    if(!action || dialog.open)return;
+    if(!action || action.disabled || dialog.open)return;
     const stock=currentInventoryRows.find(row=>row.id===action.dataset.stockId);
     if(!stock)return;
+    if(action.dataset.stockAction==='archive'){
+      if(!confirm('¿Archivar '+stock.name+'? Se quitará de la lista y de los selectores. Sus existencias e historial se conservarán.'))return;
+      action.disabled=true;
+      try{
+        const ref=docPath('inventory',stock.id);
+        await runTransaction(db,async tx=>{
+          const current=(await tx.get(ref)).data();
+          if(!current)throw Error('El material ya no existe.');
+          if(!current.archivedAt)tx.update(ref,{archivedAt:serverTimestamp(),updatedAt:serverTimestamp()});
+        });
+        status.textContent='Material archivado.';
+      }catch(error){status.textContent='No se pudo archivar: '+error.message;}
+      finally{action.disabled=false;}
+      return;
+    }
     resetMovement();
     picker.hidden=true;
     selectStock(stock);
     removing=action.dataset.stockAction==='remove';
     revaluing=action.dataset.stockAction==='revalue';
-    quantityLabel.hidden=form.elements.quantity.disabled=revaluing;
-    costLabel.hidden=removing;
-    form.elements.cost.disabled=removing;
+    renaming=action.dataset.stockAction==='rename';
+    if(renaming){
+      form.elements.material.readOnly=false;
+      unitField.closest('label').hidden=true;
+      referenceLabel.hidden=form.elements.reference.disabled=true;
+    }
+    quantityLabel.hidden=form.elements.quantity.disabled=revaluing||renaming;
+    costLabel.hidden=form.elements.cost.disabled=removing||renaming;
     form.elements.reference.required=removing||revaluing;
     referenceLabel.firstElementChild.textContent=removing?'Motivo de la salida':revaluing?'Motivo del ajuste':'Referencia de compra';
-    title.textContent=removing?'Registrar salida':revaluing?'Editar costo':'Registrar compra';
-    button.textContent=removing?'Guardar salida':revaluing?'Guardar costo':'Registrar entrada';
+    title.textContent=renaming?'Editar nombre':removing?'Registrar salida':revaluing?'Editar costo':'Registrar compra';
+    button.textContent=renaming?'Guardar nombre':removing?'Guardar salida':revaluing?'Guardar costo':'Registrar entrada';
     dialog.showModal();
-    (revaluing?form.elements.cost:form.elements.quantity).focus();
+    (renaming?form.elements.material:revaluing?form.elements.cost:form.elements.quantity).focus();
   });
   cancel.onclick=()=>dialog.close();
   dialog.oncancel=event=>{if(button.disabled)event.preventDefault();};
@@ -2955,14 +2980,32 @@ function bindInventoryReceipts(){
     button.disabled=cancel.disabled=true;
     try{
       const name=form.elements.material.value.trim(),unit=form.querySelector('[data-stock-unit]').value;
-      const id=selectedStock?.id||inventoryIdentity(name,unit);
+      const identity=inventoryIdentity(name,unit);
+      const match=currentInventoryRows.find(row=>row.id!==selectedStock?.id&&inventoryIdentity(row.name,row.unit)===identity);
+      if(renaming){
+        if(match)throw Error('Ya existe un material con ese nombre y unidad.');
+        const ref=docPath('inventory',selectedStock.id);
+        await runTransaction(db,async tx=>{
+          const current=(await tx.get(ref)).data();
+          if(!current||current.archivedAt)throw Error('El material ya no está disponible.');
+          tx.update(ref,{name,updatedAt:serverTimestamp()});
+        });
+        dialog.close();
+        status.textContent='Nombre actualizado.';
+        return;
+      }
+      const id=selectedStock?.id||match?.id||identity;
       const units=revaluing?0:inventoryQuantity(form.elements.quantity.value);
       const cents=removing?0:inventoryCents(form.elements.cost.value);
       const reference=form.elements.reference.value.trim();
       if((removing||revaluing)&&!reference)throw new Error('Indica el motivo del movimiento.');
       const ref=docPath('inventory',id),receipt=doc(colPath('inventoryReceipts'));
       await runTransaction(db,async tx=>{
-        const current=(await tx.get(ref)).data()||{name,unit,units:0,value:0};
+        const saved=(await tx.get(ref)).data();
+        if(saved?.archivedAt)throw Error('Ese material está archivado.');
+        if(selectedStock&&!saved)throw Error('El material ya no está disponible.');
+        if(!selectedStock&&saved&&inventoryIdentity(saved.name,saved.unit)!==identity)throw Error('El material cambió de nombre. Selecciónalo en el buscador.');
+        const current=saved||{name,unit,units:0,value:0};
         if(revaluing&&!current.units)throw new Error('El material no tiene unidades disponibles. Registra el costo al recibir la próxima compra.');
         const movement=revaluing?{stock:{...current,value:Math.round(current.units*cents/1000)}}:
           removing?consumeStock(current,units):{stock:receiveStock(current,units,cents)};
