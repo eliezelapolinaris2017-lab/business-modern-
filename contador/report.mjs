@@ -1,5 +1,5 @@
 import {laborCategories, summarizeInvoiceLabor} from '../invoice-labor.js?v=4';
-import {buildCashLedger, cashDate} from '../cash-ledger.js';
+import {buildCashLedger, cashDate, invoicePaymentFilter} from '../cash-ledger.js?v=130';
 
 export const newestFirst = (a, b) => String(b.date || '').localeCompare(String(a.date || ''))
   || String(b.number || '').localeCompare(String(a.number || ''), 'es', {numeric:true});
@@ -19,7 +19,7 @@ const accountingDocument = row => {
 export function buildAccountingReport(data, month) {
   if (!validMonth(month)) throw new Error('Selecciona un mes válido.');
   const inMonth = row => date(row.date).startsWith(month + '-');
-  const active = row => !['Cancelada', 'Cancelado', 'Anulada', 'Anulado', 'Borrador'].includes(row.status);
+  const active = row => !row.voidedAt && !['Cancelada', 'Cancelado', 'Anulada', 'Anulado', 'Borrador'].includes(row.status);
   const suppliers = new Map(data.suppliers.map(row => [row.id, row.name]));
   const supplier = row => String(suppliers.get(row.supplierId) || row.supplierName || 'Suplidor sin identificar').slice(0, 150);
   const labor = summarizeInvoiceLabor(data.invoices, month);
@@ -67,7 +67,7 @@ export function buildAccountingReport(data, month) {
   };
   return {month, purchaseCompany, laborSummary, laborTotal:labor.total, invoices, purchases, contracts, supplierPayments, totals:{
     invoiced:sum(invoices, 'total'), invoicedBeforeTax:sum(invoices, 'netRevenue'),
-    collected:data.payments.filter(inMonth).reduce((total, row) => total + cents(row.amount), 0),
+    collected:data.payments.filter(invoicePaymentFilter(data.invoices)).filter(inMonth).reduce((total, row) => total + cents(row.amount), 0),
     purchased:sum(purchases, 'total'), paidToSuppliers:sum(supplierPayments, 'amount'),
     marginBeforeOtherExpenses:sum(invoices, 'netRevenue') - sum(purchases, 'subtotal'),
     cashIn, cashOut, netCash:cashIn - cashOut

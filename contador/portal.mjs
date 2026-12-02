@@ -8,7 +8,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js';
 import {firebaseConfig} from '../firebase-config.js';
 import {cashDate} from '../cash-ledger.js';
-import {buildAccountingReport, newestFirst, validMonth} from './report.mjs?v=3';
+import {buildAccountingReport, newestFirst, validMonth} from './report.mjs?v=4';
 import {purchaseOrderHtml} from '../purchase-order.js?v=137';
 
 const app = initializeApp(firebaseConfig);

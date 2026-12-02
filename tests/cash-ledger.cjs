@@ -30,3 +30,19 @@ const annualSummary=ctx.cashLedgerSummary(annual.rows,'2026-11-09','2026-11-15',
 assert.equal(annualSummary.prior,100);assert.equal(annualSummary.current,75);assert.equal(annualSummary.closing,75);
 assert.equal(ctx.buildCashLedger({cashflow:[{id:'reset',date:'2026-12-31',type:'Ingreso',amount:100}]},'2027-01-01').rows.length,0,'New year automatically excludes prior accumulated balance');
 console.log('PASS current year only: initial, running, closing balances and automatic January reset');
+
+const removed = ctx.buildCashLedger({
+  invoices:[{id:'void', number:'FAC-002', status:'Cancelada'}, {id:'keep', number:'FAC-003'}],
+  payments:[
+    {id:'lost', invoiceId:'removed', invoiceNumber:'INV-LEGACY', date:'2026-11-05', amount:500},
+    {id:'void-pay', invoiceId:'void', invoiceNumber:'FAC-002', date:'2026-11-09', amount:90},
+    {id:'real', invoiceId:'keep', invoiceNumber:'FAC-003', date:'2026-11-08', amount:100}
+  ],
+  cashflow:[
+    {id:'old-mirror', date:'2026-11-03', type:'Ingreso', concept:'Cobro INV-LEGACY', amount:500},
+    {id:'linked-mirror', date:'2026-11-09', sourceModule:'payments', sourceId:'void-pay', type:'Ingreso', amount:90},
+    {id:'real-manual', date:'2026-11-10', type:'Ingreso', concept:'Aportación', amount:25}
+  ]
+}, '2026-11-11');
+assert.equal(ctx.cashLedgerSummary(removed.rows,'2026-11-01','2026-11-30','2026-11-11').income,125);
+assert.equal(removed.issues.length,4);
