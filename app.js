@@ -3213,41 +3213,19 @@ function reportRows(type){
   return rows;
 }
 function csvEscape(v){return '"'+String(v??'').replace(/"/g,'""')+'"';}
-function exportReport(type){
-  if(lockedModule('reports')){alert('Reportes es premium.');show('plans');return;}
-  const rows=reportRows(type); if(!rows.length)return;
-  const csv=rows.map(r=>r.map(csvEscape).join(',')).join('\n');
-  const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+function exportReportSelection({key,rows}){
+  const csv=rows.map(row=>row.map(value=>csvEscape(
+    typeof value==='string'&&/^\s*[=+@-]/.test(value)?"'"+value:value
+  )).join(',')).join('\r\n');
+  const blob=new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8;'});
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(blob);
-  a.download=`nexus-${type||'reporte'}.csv`;
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),500);
-}
-function currentReportType(){
-  return document.querySelector('.report-option.selected:not(.report-hidden)')?.dataset.reportType;
-}
-function selectReport(type){
-  document.querySelectorAll('.report-option').forEach(button=>{
-    const selected=button.dataset.reportType===type;
-    button.classList.toggle('selected',selected);
-    button.setAttribute('aria-pressed',String(selected));
-    if(selected)$('reportSelection').textContent=button.textContent;
-  });
-  if(!type)$('reportSelection').textContent='Sin reportes disponibles';
-  document.querySelectorAll('.report-selected-actions button').forEach(button=>{button.disabled=!type;});
-}
-function filterReportCenter(){
-  const query=clientSearchNormalize($('reportSearch').value);
-  const category=$('reportCategory').value;
-  const options=[...document.querySelectorAll('.report-option')];
-  const matches=options.filter(button=>{
-    const hay=clientSearchNormalize(`${button.textContent} ${button.dataset.reportName}`);
-    const match=(!category||button.dataset.reportCategory===category)&&hay.includes(query);
-    button.classList.toggle('report-hidden',!match);
-    return match;
-  });
-  $('reportEmpty').hidden=matches.length>0;
-  selectReport(currentReportType()||matches[0]?.dataset.reportType);
+  const url=URL.createObjectURL(blob);
+  a.href=url;
+  a.download=`nexus-${key}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),500);
 }
 function setReportPeriod(){
   const period=$('reportPeriod').value;
@@ -3264,8 +3242,20 @@ function reportLocalDate(){
   return ['year','month','day'].map(key=>parts.find(part=>part.type===key).value).join('-');
 }
 let reportOverviewMetric='collected';
+let reportExportSelection=null;
+const reportDetailLabels={
+  purchases:'Compras',assetsClient:'Activos',receivable:'Por cobrar',suppliers:'Suplidores',
+  payroll:'Nómina',retentions:'Retenciones',quotes:'Cotizaciones',services:'Servicios',followups:'Seguimientos',
+  assetsStatus:'Activos por estado',executive:'Ejecutivo',ops:'Operaciones'
+};
+function reportDetailTable([header,...rows],format=(value)=>value){
+  const columns=header.map(value=>`<th scope="col">${esc(value)}</th>`).join('');
+  const cells=rows.map(row=>`<tr>${row.map((value,index)=>`<td>${esc(format(value,index))}</td>`).join('')}</tr>`).join('');
+  return `<table class="doc-table"><thead><tr>${columns}</tr></thead><tbody>${cells}</tbody></table>`;
+}
 function renderReportOverview(){
   const root=$('reportOverview');
+  reportExportSelection=null;
   const {from,to}=reportRange();
   if(from&&to&&from>to){
     root.innerHTML='<p role="status">La fecha inicial debe ser anterior o igual a la final.</p>';
@@ -3290,8 +3280,16 @@ function renderReportOverview(){
     invoiced:{label:'Facturado',rows:invoiced},collected:{label:'Cobrado de facturas',rows:collected},
     income:{label:'Entradas de caja',rows:income},expenses:{label:'Salidas de caja',rows:expenses}
   };
-  const selected=metrics[reportOverviewMetric];
-  const rows=[...selected.rows].sort((a,b)=>b.date.localeCompare(a.date));
+  const key=reportOverviewMetric;
+  const metric=metrics[key];
+  const title=metric?.label||reportDetailLabels[key];
+  const detailRows=metric
+    ?[['Fecha','Concepto','Importe'],...[...metric.rows].sort((a,b)=>b.date.localeCompare(a.date))
+      .map(row=>[row.date,row.concept||'Movimiento',purchaseCents(row.amount)/100])]
+    :reportRows(key);
+  const table=reportDetailTable(detailRows,(value,index)=>metric&&index===2?money(value):value??'');
+  reportExportSelection={key,title,rows:detailRows,table,from,to};
+  const disabled=detailRows.length<=1?' disabled':'';
   const months=new Map();
   for(const row of cash){
     const month=row.date.slice(0,7);
@@ -3313,25 +3311,38 @@ function renderReportOverview(){
           <span>${metric.label}</span><strong>${money(total(metric.rows))}</strong><small>${metric.rows.length} registros · Ver detalle</small>
         </button>`).join('')}</div>
     </section>
+    <div class="report-detail-toolbar">
+      <div class="report-detail-buttons" role="group" aria-label="Selecciona qué revisar o exportar">
+        ${Object.entries(reportDetailLabels).map(([id,label])=>`<button type="button" data-report-metric="${id}" aria-pressed="${id===key}">${esc(label)}</button>`).join('')}
+      </div>
+      <div class="report-download-actions">
+        <strong>Exportar ${esc(title.toLowerCase())}</strong>
+        <button type="button" class="primary" data-report-export="csv"${disabled}>CSV</button>
+        <button type="button" data-report-export="pdf"${disabled}>PDF</button>
+      </div>
+    </div>
     <div class="report-analysis">
       <section class="report-chart"><h3>Movimiento de caja por mes</h3><div class="report-chart-content">${trend||'<p>Sin movimientos de caja en este período.</p>'}</div></section>
-      <section id="reportBreakdown" class="report-breakdown" tabindex="-1"><h3>${selected.label}</h3>
-        ${rows.length?`<div class="report-breakdown-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${esc(row.date)}</td><td>${esc(row.concept||'Movimiento')}</td><td>${money(row.amount)}</td></tr>`).join('')}</tbody></table></div>`:'<p>Sin registros en este período.</p>'}
+      <section id="reportBreakdown" class="report-breakdown" tabindex="-1"><h3>${esc(title)}</h3>
+        ${key==='assetsClient'||key==='assetsStatus'?'<p>Inventario actual</p>':''}
+        ${detailRows.length>1?`<div class="report-breakdown-scroll">${table}</div>`:'<p>Sin registros en esta vista.</p>'}
       </section>
     </div>`;
 }
-function runReport(action){
-  if(lockedModule('reports')){alert('Reportes es premium.');show('plans');return;}
-  const type=currentReportType();
-  if(!type)return;
-  const {from,to}=reportRange();
-  if(from&&to&&from>to){alert('La fecha inicial debe ser anterior o igual a la fecha final.');$('reportFrom').focus();return;}
-  if(action==='csv'){exportReport(type);return;}
-  preview(type);
-  if(action==='pdf')setTimeout(downloadCurrentPreview,250);
-}
-function downloadCurrentPreview(){
-  const btn=$('downloadPreview'); if(btn) btn.click();
+async function downloadReportSelection(format,button){
+  const selection=reportExportSelection;
+  if(!selection||selection.rows.length<=1||lockedModule('reports'))return;
+  if(format==='csv'){exportReportSelection(selection);return;}
+  button.disabled=true;
+  try{
+    const {key,title,table,from,to}=selection;
+    const period=key.startsWith('assets')?'Inventario actual':`${from||'Desde el inicio'} · ${to||'Todo el historial'}`;
+    const pdf=await generatePreviewPdf(docHeader(title)+`<p>${esc(period)}</p>`+table+docFooter());
+    pdf.save(`nexus-${key}.pdf`);
+  }catch(error){
+    console.error(error);
+    alert('No se pudo generar el PDF.');
+  }finally{button.disabled=false;}
 }
 
 function bindForms(){
@@ -3388,12 +3399,6 @@ function bindForms(){
   $('cashForm').onsubmit=async e=>{e.preventDefault();if(!(Number($('xAmount').value)>0)||!$('xConcept').value.trim())return alert('Escribe un concepto y un monto mayor que cero.');const saved=await add('cashflow',{origin:'manual',date:$('xDate').value,type:$('xType').value,concept:$('xConcept').value,amount:Number($('xAmount').value||0)});if(!saved)return false;e.target.reset();return true;};
   $('saveSettings').onclick=saveSettings;
   $('newInvoice').onclick=()=>editInvoiceRecord();
-  document.querySelectorAll('.report-option').forEach(b=>b.onclick=()=>selectReport(b.dataset.reportType));
-  $('reportViewBtn').onclick=()=>runReport('view');
-  $('reportPdfBtn').onclick=()=>runReport('pdf');
-  $('reportExportBtn').onclick=()=>runReport('csv');
-  $('reportSearch').oninput=filterReportCenter;
-  $('reportCategory').onchange=filterReportCenter;
   $('reportPeriod').onchange=setReportPeriod;
   for(const id of ['reportFrom','reportTo'])$(id).onchange=()=>{
     $('reportPeriod').value='custom';
@@ -3401,14 +3406,15 @@ function bindForms(){
   };
   $('reportWorkspace').ontoggle=()=>{if($('reportWorkspace').open)renderReportOverview();};
   $('reportOverview').onclick=event=>{
+    const download=event.target.closest('[data-report-export]');
+    if(download){downloadReportSelection(download.dataset.reportExport,download);return;}
     const button=event.target.closest('[data-report-metric]');
     if(!button)return;
     reportOverviewMetric=button.dataset.reportMetric;
     renderReportOverview();
-    $('reportBreakdown')?.focus();
+    $('reportOverview').querySelector(`[data-report-metric="${reportOverviewMetric}"]`)?.focus();
   };
   setReportPeriod();
-  filterReportCenter();
   $('printPreview').onclick=(event)=>{const html=event?.html||state.previewHtml||$('reportPreview').innerHTML;const w=event?.printWindow||open('','_blank');if(!w){alert('El navegador bloqueó la ventana de impresión. Permite ventanas emergentes para este sitio e intenta nuevamente.');return;}const preview=state.previewDocument;const origin=previewOrigin;
   const invoiceRef=preview?.type==='invoice' && html===state.sharedPreviewHtml ? docPath('invoices',preview.id) : null;
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title></title><link rel="stylesheet" href="styles.css?v=98"><style>@page{size:letter;margin:.38in;}html,body{margin:0!important;padding:0!important;background:#fff!important;width:100%!important;}body{display:block!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}.doc-page{box-sizing:border-box!important;width:100%!important;max-width:none!important;min-height:calc(11in - .76in)!important;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important;transform:none!important;zoom:1!important;display:flex!important;flex-direction:column!important;overflow:visible!important;}.doc-body{flex:1 1 auto!important;padding:0 0 .08in 0!important;}.doc-foot,.clean-doc-footer{position:static!important;margin-top:auto!important;text-align:center!important;}.doc-table,.clean-items{width:100%!important;table-layout:fixed!important;}.clean-items td,.clean-items th{overflow-wrap:anywhere!important;word-break:normal!important;}@media print{html,body{width:100%!important;height:auto!important}.doc-page{page-break-after:auto!important;break-after:auto!important}}</style></head><body>${html}<script>window.addEventListener('load',()=>setTimeout(()=>{window.focus();window.print();},500));<\/script></body></html>`);

@@ -37,7 +37,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="labor-report.css?v=2">
-  <link rel="stylesheet" href="invoice-wizard.css?v=4">
+  <link rel="stylesheet" href="invoice-wizard.css?v=5">
 </head>
 <body>
   <section id="authScreen" class="auth-screen">
@@ -298,38 +298,7 @@
                 <label>Hasta<input id="reportTo" type="date"></label>
               </div>
               <div id="reportOverview"></div>
-              <h3 class="report-catalog-title">Informes y exportación</h3>
-              <div class="report-catalog-tools">
-                <label>Buscar reporte<input id="reportSearch" type="search" placeholder="Ej. facturación" autocomplete="off"></label>
-                <label>Categoría<select id="reportCategory"><option value="">Todas</option><option value="financial">Finanzas</option><option value="operations">Operaciones</option><option value="payroll">Nómina</option></select></label>
-              </div>
-              <div class="report-scroll-box" id="reportCenterList" role="group" aria-label="Reportes disponibles">
-                <button class="report-option selected" type="button" data-report-type="executive" data-report-category="financial" data-report-name="ejecutivo dashboard executive general clientes ventas">Ejecutivo</button>
-                <button class="report-option" type="button" data-report-type="services" data-report-category="operations" data-report-name="servicios services trabajos jobs clientes activos montos">Servicios</button>
-                <button class="report-option" type="button" data-report-type="quotes" data-report-category="operations" data-report-name="cotizaciones quotes estimates propuestas ventas proyectadas aprobadas vencidas">Cotizaciones</button>
-                <button class="report-option" type="button" data-report-type="followups" data-report-category="operations" data-report-name="seguimiento followups mantenimientos cotizaciones instalaciones recordatorios vencidos proximos">Seguimiento</button>
-                <button class="report-option" type="button" data-report-type="assetsClient" data-report-category="operations" data-report-name="activos assets cliente customer">Activos por Cliente</button>
-                <button class="report-option" type="button" data-report-type="assetsStatus" data-report-category="operations" data-report-name="activos assets estado status">Activos por Estado</button>
-                <button class="report-option" type="button" data-report-type="invoices" data-report-category="financial" data-report-name="facturacion facturas invoices pagos balance estado">Facturación</button>
-                <button class="report-option" type="button" data-report-type="payments" data-report-category="financial" data-report-name="cobros payments pagos recibidos historial">Cobros</button>
-                <button class="report-option" type="button" data-report-type="finance" data-report-category="financial" data-report-name="flujo caja cash flow financiero ingresos gastos neto">Flujo de Caja</button>
-                <button class="report-option" type="button" data-report-type="receivable" data-report-category="financial" data-report-name="cuentas cobrar receivable vencidas overdue pendientes">Cuentas por Cobrar</button>
-                <button class="report-option" type="button" data-report-type="payroll" data-report-category="payroll" data-report-name="nomina payroll empleados retenciones descuentos neto">Nómina</button>
-                <button class="report-option" type="button" data-report-type="retentions" data-report-category="payroll" data-report-name="retenciones payroll hacienda asume sinot gobierno empleado pendientes pagadas">Retenciones</button>
-                <button class="report-option" type="button" data-report-type="purchases" data-report-category="financial" data-report-name="compras purchases cuentas pagar cxp suppliers">Compras / CxP</button>
-                <button class="report-option" type="button" data-report-type="suppliers" data-report-category="financial" data-report-name="suplidores vendors suppliers proveedores balances">Suplidores</button>
-                <button class="report-option" type="button" data-report-type="ops" data-report-category="operations" data-report-name="operacional operaciones productivity empleados compras cuentas pagar">Operacional</button>
-              </div>
 
-              <p id="reportEmpty" role="status" hidden>No hay reportes que coincidan con los filtros.</p>
-              <div class="report-selection-bar">
-                <strong id="reportSelection" aria-live="polite">Ejecutivo</strong>
-                <div class="report-selected-actions">
-                <button id="reportViewBtn" class="primary" type="button">Vista previa</button>
-                <button id="reportPdfBtn" type="button">PDF</button>
-                <button id="reportExportBtn" type="button">Exportar CSV</button>
-                </div>
-              </div>
             </div>
           </details>
 
@@ -364,7 +333,7 @@
   </div>
 
   <script type="module" src="payment-links.js?v=51"></script>
-  <script type="module" src="app.js?v=156-guided-modules"></script>
+  <script type="module" src="app.js?v=157-report-export"></script>
   <script src="nexus-v2.js?v=guided-modules-114" defer></script>
 </body>
 </html>
