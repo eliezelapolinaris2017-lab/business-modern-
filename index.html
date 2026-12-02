@@ -37,7 +37,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="labor-report.css?v=2">
-  <link rel="stylesheet" href="invoice-wizard.css?v=1">
+  <link rel="stylesheet" href="invoice-wizard.css?v=5">
 </head>
 <body>
   <section id="authScreen" class="auth-screen">
@@ -205,7 +205,7 @@
         </div>
       </section>
 
-      <section id="clients" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="clientsTitle">Clientes</h2><span id="clientsLimit" class="limit-chip"></span></div><form id="clientForm" class="form-grid"></form>
+      <section id="clients" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="clientsTitle">Clientes</h2><span id="clientsLimit" class="limit-chip"></span></div><form id="clientForm" class="form-grid" data-guided-form></form>
         <div class="contact-import-card">
           <div class="section-head"><div><h3>Importar contactos</h3><p class="muted">CSV, Excel, JSON, vCard, Google Contacts, Outlook o datos copiados desde Excel.</p></div><button id="undoClientImport" type="button" class="ghost">Deshacer última importación</button></div>
           <div class="contact-import-actions"><input id="clientImportFile" type="file" accept=".csv,.tsv,.xlsx,.xls,.json,.vcf,text/csv,application/json"><button id="readClientImport" type="button">Analizar archivo</button></div>
@@ -231,19 +231,43 @@
             <div><h2>Contratos de servicios</h2><p class="muted">Crea, guarda y reutiliza contratos vinculados a tus clientes.</p></div>
             <span id="contractsCount" class="limit-chip"></span>
           </div>
-          <form id="contractForm" class="form-grid"></form>
+          <form id="contractForm" class="form-grid" data-guided-form></form>
           <div id="contractsTable"></div>
         </div>
       </section>
-      <section id="services" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="servicesTitle">Servicios</h2><span id="servicesLimit" class="limit-chip"></span></div><form id="serviceForm" class="form-grid"></form><div id="servicesTable"></div></div></section>
-      <section id="quotes" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><div><h2 id="quotesTitle">Cotizaciones Pro</h2><p class="muted">Cotización → aprobación → servicio → factura.</p></div><span id="quotesLimit" class="limit-chip"></span></div><form id="quoteForm" class="form-grid"></form><div id="quotesTable"></div></div></section>
-      <section id="followups" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><div><h2 id="followupsTitle">Seguimiento</h2><p class="muted">Listados separados para mantenimientos, cotizaciones y otros seguimientos.</p></div><span id="followupsLimit" class="limit-chip"></span></div><div id="followupGroups" class="toolbar" role="tablist" aria-label="Tipo de seguimiento"></div><form id="followupForm" class="form-grid"></form><div id="followupsTable"></div></div></section>
-      <section id="team" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="teamTitle">Equipo</h2><span id="teamLimit" class="limit-chip"></span></div><form id="teamForm" class="form-grid"></form><div id="teamTable"></div></div></section>
-      <section id="assets" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="assetsTitle">Activos</h2><span id="assetsLimit" class="limit-chip"></span></div><form id="assetForm" class="form-grid"></form><div id="assetsTable"></div></div></section>
-      <section id="payroll" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="payrollTitle">Nómina / Pagos equipo</h2><span id="payrollLimit" class="limit-chip"></span></div><form id="payrollForm" class="form-grid"></form><div id="payrollTable"></div><div id="retentionsTable" class="retention-center"></div></div></section>
-      <section id="suppliers" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="suppliersTitle">Suplidores</h2><span id="suppliersLimit" class="limit-chip"></span></div><form id="supplierForm" class="form-grid"></form><div id="suppliersTable"></div></div></section>
-      <section id="supplierPayments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="supplierPaymentsTitle">Pagos a suplidores</h2><span id="supplierPaymentsLimit" class="limit-chip"></span></div><form id="supplierPaymentForm" class="form-grid"></form><div id="supplierPaymentsTable"></div></div></section>
-      <section id="purchases" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Compras / Órdenes de compra</h2><span id="purchasesLimit" class="limit-chip"></span></div><form id="purchaseForm" class="form-grid"></form><div id="purchasesTable"></div></div></section>
+      <section id="services" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="servicesTitle">Servicios</h2><span id="servicesLimit" class="limit-chip"></span></div><form id="serviceForm" class="form-grid" data-guided-form></form><div id="servicesTable"></div></div></section>
+      <section id="quotes" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><div><h2 id="quotesTitle">Cotizaciones Pro</h2><p class="muted">Cotización → aprobación → servicio → factura.</p></div><span id="quotesLimit" class="limit-chip"></span></div><form id="quoteForm" class="form-grid" data-guided-form></form><div id="quotesTable"></div></div></section>
+      <section id="followups" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><div><h2 id="followupsTitle">Seguimiento</h2><p class="muted">Listados separados para mantenimientos, cotizaciones y otros seguimientos.</p></div><span id="followupsLimit" class="limit-chip"></span></div><div id="followupGroups" class="toolbar" role="tablist" aria-label="Tipo de seguimiento"></div><form id="followupForm" class="form-grid" data-guided-form></form><div id="followupsTable"></div></div></section>
+      <section id="team" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="teamTitle">Equipo</h2><span id="teamLimit" class="limit-chip"></span></div><form id="teamForm" class="form-grid" data-guided-form></form><div id="teamTable"></div></div></section>
+      <section id="assets" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="assetsTitle">Activos</h2><span id="assetsLimit" class="limit-chip"></span></div><form id="assetForm" class="form-grid" data-guided-form></form><div id="assetsTable"></div></div></section>
+      <section id="payroll" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="payrollTitle">Nómina / Pagos equipo</h2><span id="payrollLimit" class="limit-chip"></span></div><form id="payrollForm" class="form-grid" data-guided-form></form><div id="payrollTable"></div><div id="retentionsTable" class="retention-center"></div></div></section>
+      <section id="suppliers" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="suppliersTitle">Suplidores</h2><span id="suppliersLimit" class="limit-chip"></span></div><form id="supplierForm" class="form-grid" data-guided-form></form><div id="suppliersTable"></div></div></section>
+      <section id="supplierPayments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="supplierPaymentsTitle">Pagos a suplidores</h2><span id="supplierPaymentsLimit" class="limit-chip"></span></div><dialog class="invoice-wizard payment-dialog" aria-labelledby="supplierPaymentFormTitle"><div class="edit-panel"><header class="edit-head"><h2 id="supplierPaymentFormTitle">Nuevo pago a suplidor</h2></header><form id="supplierPaymentForm" class="form-grid edit-form payment-wizard"></form></div></dialog><div class="supplier-reconcile"><button id="reconcileSupplierPayments" type="button">Reconciliar pagos generales existentes</button></div><div id="supplierPaymentsTable"></div></div></section>
+      <section id="purchases" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Compras / Órdenes de compra</h2><span id="purchasesLimit" class="limit-chip"></span></div><form id="purchaseForm" class="form-grid" data-guided-form></form><div id="purchasesTable"></div></div></section>
+      <section id="inventory" class="view" hidden aria-hidden="true">
+      <div class="card"><div class="section-head"><h2>Inventario de materiales</h2></div>
+        <dialog id="inventoryReceiptDialog" class="invoice-wizard payment-dialog" aria-labelledby="inventoryReceiptTitle">
+          <div class="edit-panel">
+            <header class="edit-head"><h2 id="inventoryReceiptTitle">Añadir material</h2></header>
+            <form id="inventoryReceiptForm" class="form-grid guided-record-form">
+              <div class="guided-record-grid">
+                <label>Material<input name="material" required maxlength="100"></label>
+                <div data-stock-receipt-unit></div>
+                <label id="inventoryReceiptQuantityLabel">Cantidad<input name="quantity" type="number" required min="0.001" step="0.001"></label>
+                <label id="inventoryReceiptCostLabel">Costo por unidad<input name="cost" type="number" required min="0" step="0.01"></label>
+                <label id="inventoryReceiptReferenceLabel"><span>Referencia de compra</span><input name="reference"></label>
+              </div>
+              <div id="inventoryReceiptError" role="alert"></div>
+              <div class="edit-actions">
+                <button id="cancelInventoryReceipt" type="button">Cancelar</button>
+                <button class="primary" type="submit">Registrar entrada</button>
+              </div>
+            </form>
+          </div>
+        </dialog>
+        <div id="inventoryReceiptStatus" role="status"></div>
+        <div id="inventoryReceiptList" aria-live="polite"></div>
+      </div></section>
       <section id="billing" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Facturación</h2><span id="invoicesLimit" class="limit-chip"></span></div><div class="toolbar"><button id="newInvoice" class="primary" type="button">Nueva factura</button><button type="button" data-view="labor">Ganancias de labor</button></div><details id="clientBillingRank" class="card-lite">
           <summary>Ranking anual por cliente</summary>
           <div class="toolbar">
@@ -279,49 +303,26 @@
           <div data-labor-results></div>
         </div>
       </section>
-      <section id="payments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Cobros</h2><span id="paymentsLimit" class="limit-chip"></span></div><form id="paymentForm" class="form-grid"></form><div id="paymentsTable"></div></div></section>
-      <section id="cashflow" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Flujo de caja</h2><span id="cashflowLimit" class="limit-chip"></span></div><form id="cashForm" class="form-grid"></form><div id="cashTable"></div></div></section>
+      <section id="payments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Cobros</h2><span id="paymentsLimit" class="limit-chip"></span></div><dialog class="invoice-wizard payment-dialog" aria-labelledby="paymentFormTitle"><div class="edit-panel"><header class="edit-head"><h2 id="paymentFormTitle">Nuevo cobro</h2></header><form id="paymentForm" class="form-grid edit-form payment-wizard"></form></div></dialog><div id="paymentsTable"></div></div></section>
+      <section id="cashflow" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Flujo de caja</h2><span id="cashflowLimit" class="limit-chip"></span></div><form id="cashForm" class="form-grid" data-guided-form></form><div id="cashTable"></div></div></section>
       <section id="reports" class="view" hidden aria-hidden="true">
-        <div class="card report-center-card report-scroll-only">
-          <details id="reportWorkspace" class="report-workspace">
+        <div class="card report-center-card report-scroll-only report-dashboard">
+          <details id="reportWorkspace" class="report-workspace" open>
             <summary class="report-workspace-toggle">
               <span class="report-toggle-copy">
-                <strong class="report-toggle-closed">Ver reportes</strong>
-                <strong class="report-toggle-open">Ocultar reportes</strong>
-                <small>Abre los filtros solo cuando quieras buscar otro reporte.</small>
+                <strong class="report-toggle-closed">Elegir reporte</strong>
+                <strong class="report-toggle-open">Configurar reporte</strong>
               </span>
             </summary>
 
             <div class="report-workspace-content">
               <div class="report-center-tools">
-                <input id="reportSearch" type="search" placeholder="Buscar reporte..." autocomplete="off">
-                <input id="reportFrom" type="date" title="Desde">
-                <input id="reportTo" type="date" title="Hasta">
+                <label>Período<select id="reportPeriod"><option value="all">Todo el historial</option><option value="month" selected>Este mes</option><option value="year">Este año</option><option value="custom">Personalizado</option></select></label>
+                <label>Desde<input id="reportFrom" type="date"></label>
+                <label>Hasta<input id="reportTo" type="date"></label>
               </div>
+              <div id="reportOverview"></div>
 
-              <div class="report-scroll-box" id="reportCenterList" role="listbox" aria-label="Reportes disponibles">
-                <button class="report-option selected" type="button" data-report-type="executive" data-report-name="ejecutivo dashboard executive general clientes ventas">Ejecutivo</button>
-                <button class="report-option" type="button" data-report-type="services" data-report-name="servicios services trabajos jobs clientes activos montos">Servicios</button>
-                <button class="report-option" type="button" data-report-type="quotes" data-report-name="cotizaciones quotes estimates propuestas ventas proyectadas aprobadas vencidas">Cotizaciones</button>
-                <button class="report-option" type="button" data-report-type="followups" data-report-name="seguimiento followups mantenimientos cotizaciones instalaciones recordatorios vencidos proximos">Seguimiento</button>
-                <button class="report-option" type="button" data-report-type="assetsClient" data-report-name="activos assets cliente customer">Activos por Cliente</button>
-                <button class="report-option" type="button" data-report-type="assetsStatus" data-report-name="activos assets estado status">Activos por Estado</button>
-                <button class="report-option" type="button" data-report-type="invoices" data-report-name="facturacion facturas invoices pagos balance estado">Facturación</button>
-                <button class="report-option" type="button" data-report-type="payments" data-report-name="cobros payments pagos recibidos historial">Cobros</button>
-                <button class="report-option" type="button" data-report-type="finance" data-report-name="flujo caja cash flow financiero ingresos gastos neto">Flujo de Caja</button>
-                <button class="report-option" type="button" data-report-type="receivable" data-report-name="cuentas cobrar receivable vencidas overdue pendientes">Cuentas por Cobrar</button>
-                <button class="report-option" type="button" data-report-type="payroll" data-report-name="nomina payroll empleados retenciones descuentos neto">Nómina</button>
-                <button class="report-option" type="button" data-report-type="retentions" data-report-name="retenciones payroll hacienda asume sinot gobierno empleado pendientes pagadas">Retenciones</button>
-                <button class="report-option" type="button" data-report-type="purchases" data-report-name="compras purchases cuentas pagar cxp suppliers">Compras / CxP</button>
-                <button class="report-option" type="button" data-report-type="suppliers" data-report-name="suplidores vendors suppliers proveedores balances">Suplidores</button>
-                <button class="report-option" type="button" data-report-type="ops" data-report-name="operacional operaciones productivity empleados compras cuentas pagar">Operacional</button>
-              </div>
-
-              <div class="report-selected-actions">
-                <button id="reportViewBtn" type="button">Ver</button>
-                <button id="reportPdfBtn" type="button">PDF</button>
-                <button id="reportExportBtn" type="button">Exportar</button>
-              </div>
             </div>
           </details>
 
@@ -356,7 +357,7 @@
   </div>
 
   <script type="module" src="payment-links.js?v=51"></script>
-  <script type="module" src="app.js?v=153-payment-cash"></script>
-  <script src="nexus-v2.js?v=112-grooming" defer></script>
+  <script type="module" src="app.js?v=163-cobros-historicos"></script>
+  <script src="nexus-v2.js?v=guided-modules-115" defer></script>
 </body>
 </html>

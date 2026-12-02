@@ -1,3 +1,4 @@
+import { inventoryQuantity, inventoryCents, receiveStock, consumeStock } from './inventory.js?v=1';
 import {billingRankYears, customerBillingRank} from './client-billing-rank.js?v=1';
 import { classifyInvoiceLabor, laborCategories, laborOptions } from './invoice-labor.js?v=4';
 import { laborToday, renderInvoiceLabor } from './labor-report.js?v=2';
@@ -14,7 +15,7 @@ import {createEmployeeCommand} from './employee-admin.js?v=2';
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, addDoc, updateDoc, deleteDoc, getDocs, serverTimestamp, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, addDoc, updateDoc, deleteDoc, getDocs, serverTimestamp, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -139,7 +140,7 @@ const PLANS = {
   enterprise:{name:'Enterprise',price:'Custom',badge:'Corporativo',limits:{clients:Infinity,services:Infinity,quotes:Infinity,followups:Infinity,team:Infinity,assets:Infinity,suppliers:Infinity,supplierPayments:Infinity,payroll:Infinity,purchases:Infinity,invoices:Infinity,payments:Infinity,cashflow:Infinity},modules:['dashboard','clients','directory','contracts','services','quotes','followups','team','payroll','assets','suppliers','supplierPayments','purchases','billing','payments','cashflow','reports','plans','settings'],features:['Ilimitado','Dominio personalizado','Roles futuros','Soporte corporativo']}
 };
 
-const TITLES = {dashboard:'Home',clients:'Clientes',directory:'Directorio',contracts:'Contratos de servicios',services:'Servicios',quotes:'Cotizaciones Pro',followups:'Seguimiento',team:'Equipo',payroll:'Nómina',assets:'Activos',suppliers:'Suplidores',supplierPayments:'Pagos suplidores',purchases:'Compras',billing:'Facturación',labor:'Ganancias de labor',payments:'Cobros',cashflow:'Flujo de caja',reports:'Reportes',plans:'Planes',settings:'Configuración'};
+const TITLES = {dashboard:'Home',clients:'Clientes',directory:'Directorio',contracts:'Contratos de servicios',services:'Servicios',quotes:'Cotizaciones Pro',followups:'Seguimiento',team:'Equipo',payroll:'Nómina',assets:'Activos',suppliers:'Suplidores',supplierPayments:'Pagos suplidores',purchases:'Compras',inventory:'Inventario',billing:'Facturación',labor:'Ganancias de labor',payments:'Cobros',cashflow:'Flujo de caja',reports:'Reportes',plans:'Planes',settings:'Configuración'};
 let mode = 'login', unsub = [];
 let state = {profile:null,clients:[],services:[],quotes:[],followups:[],contracts:[],team:[],assets:[],suppliers:[],supplierPayments:[],payroll:[],payrollRetentions:[],purchases:[],invoices:[],payments:[],cashflow:[],planRequests:[],previewHtml:'',activeView:'dashboard',editingServiceId:null,editingQuoteId:null,editingContractId:null,billingFilter:'all',billingSearch:'',directorySearch:'',directoryFavoritesOnly:false};
 const employeeCommand=createEmployeeCommand({db,uid,state,profile,clientBy,assetBy,serviceTitle,workOrderNumber,esc,dialog:serviceDialog});
@@ -161,7 +162,7 @@ function docPath(c,id){return doc(db,'users',uid(),c,id);}
 function profRef(){return doc(db,'users',uid());}
 function limit(c){if(isGrooming()&&c==='assets'&&currentPlanId()==='free')return 10;return plan().limits[c] ?? Infinity;}
 function unlimited(v){return v === Infinity;}
-function lockedModule(v){if(isGrooming()&&v==='assets')return false;return !plan().modules.includes(v==='labor'?'billing':v);}
+function lockedModule(v){if(isGrooming()&&v==='assets')return false;return !plan().modules.includes(v==='labor'?'billing':v==='inventory'?'purchases':v);}
 function canCreate(c){const l=limit(c); return unlimited(l) || (state[c]||[]).length < l;}
 function sum(a,k){return (a||[]).reduce((t,x)=>t+Number(x[k]||0),0);}
 function teamBy(id){return state.team.find(x=>x.id===id)||{};}
@@ -188,7 +189,8 @@ function vehicleAssetOptions(){return state.assets.filter(a=>String(assetCategor
 function invoiceClientName(inv){
   return String(inv.clientName||'').trim() || clientBy(inv.clientId).name || '';
 }
-function invoicePaid(inv){const id=typeof inv==='string'?inv:inv?.id;return state.payments.filter(p=>p.invoiceId===id).reduce((t,p)=>t+Number(p.amount||0),0);}
+let reportPaymentSources=null;
+function invoicePaid(inv){const id=typeof inv==='string'?inv:inv?.id;return (reportPaymentSources||state.payments).filter(p=>p.invoiceId===id).reduce((t,p)=>t+Number(p.amount||0),0);}
 function invoicePaymentMethods(inv){const id=typeof inv==='string'?inv:inv?.id;return [...new Set(state.payments.filter(p=>p.invoiceId===id).map(p=>String(p.method||'').trim()).filter(Boolean))];}
 function invoicePaymentTerms(inv,fallback='Pago según acuerdo.'){const methods=invoicePaymentMethods(inv);if(!methods.length)return fallback;return `${methods.length>1?'Métodos de pago':'Método de pago'}: ${methods.join(', ')}.`;}
 function invoiceBalance(inv){return Math.max(0,Number(inv.total||0)-invoicePaid(inv));}
@@ -236,33 +238,34 @@ function teamBalance(tid){return Math.max(0,teamCommission(tid)-teamRetention(ti
 function supplierPaid(sid){return state.supplierPayments.filter(p=>p.supplierId===sid).reduce((a,p)=>a+Number(p.amount||0),0);}
 function supplierPurchasesTotal(sid){return state.purchases.filter(p=>p.supplierId===sid).reduce((a,p)=>a+Number(p.total||0),0);}
 function paymentAllocations(p){return Array.isArray(p?.allocations)?p.allocations:[];}
+const purchaseCents=value=>Math.round(Number(value||0)*100);
 function purchasePaid(pid){
   return state.supplierPayments.reduce((total,p)=>{
-    const direct=p.purchaseId===pid?Number(p.amount||0):0;
-    const allocated=paymentAllocations(p).filter(a=>a.purchaseId===pid).reduce((sum,a)=>sum+Number(a.amount||0),0);
+    const direct=p.purchaseId===pid?purchaseCents(p.amount):0;
+    const allocated=paymentAllocations(p).filter(a=>a.purchaseId===pid).reduce((sum,a)=>sum+purchaseCents(a.amount),0);
     return total+direct+allocated;
-  },0);
+  },0)/100;
 }
-function purchaseBalance(p){return Math.max(0,Number(p.total||0)-purchasePaid(p.id));}
+function purchaseBalance(p){return Math.max(0,purchaseCents(p.total)-purchaseCents(purchasePaid(p.id)))/100;}
 function supplierPurchaseSort(a,b){return String(a.date||a.dueDate||'').localeCompare(String(b.date||b.dueDate||'')) || String(a.createdAt?.seconds||0).localeCompare(String(b.createdAt?.seconds||0));}
 function allocationsForGeneralPayment(supplierId,amount,{excludePaymentId=''}={}){
-  let remaining=Math.max(0,Number(amount||0));
+  let remaining=Math.max(0,purchaseCents(amount));
   if(!supplierId||remaining<=0)return [];
   const directPaid={};
   const allocatedPaid={};
   state.supplierPayments.forEach(p=>{
     if(p.id===excludePaymentId)return;
-    if(p.purchaseId) directPaid[p.purchaseId]=(directPaid[p.purchaseId]||0)+Number(p.amount||0);
-    paymentAllocations(p).forEach(a=>{allocatedPaid[a.purchaseId]=(allocatedPaid[a.purchaseId]||0)+Number(a.amount||0);});
+    if(p.purchaseId) directPaid[p.purchaseId]=(directPaid[p.purchaseId]||0)+purchaseCents(p.amount);
+    paymentAllocations(p).forEach(a=>{allocatedPaid[a.purchaseId]=(allocatedPaid[a.purchaseId]||0)+purchaseCents(a.amount);});
   });
   const allocations=[];
   [...state.purchases].filter(p=>p.supplierId===supplierId && String(p.status||'')!=='Cancelada').sort(supplierPurchaseSort).forEach(p=>{
     if(remaining<=0)return;
     const already=(directPaid[p.id]||0)+(allocatedPaid[p.id]||0);
-    const balance=Math.max(0,Number(p.total||0)-already);
+    const balance=Math.max(0,purchaseCents(p.total)-already);
     if(balance<=0)return;
     const applied=Math.min(balance,remaining);
-    allocations.push({purchaseId:p.id,purchaseNumber:p.number||p.reference||p.concept||'',amount:applied});
+    allocations.push({purchaseId:p.id,purchaseNumber:p.number||p.reference||p.concept||'',amount:applied/100});
     allocatedPaid[p.id]=(allocatedPaid[p.id]||0)+applied;
     remaining-=applied;
   });
@@ -272,7 +275,7 @@ function syncSupplierPurchaseOptions(){
   const supplierId=$('spSupplier')?.value||'';
   const selectEl=$('spPurchase');if(!selectEl)return;
   const current=selectEl.value;
-  const rows=state.purchases.filter(p=>purchaseBalance(p)>0 && (!supplierId||p.supplierId===supplierId));
+  const rows=state.purchases.filter(p=>p.supplierId===supplierId && purchaseBalance(p)>0);
   selectEl.innerHTML='<option value="">Pago general · aplicar automáticamente a compras antiguas</option>'+rows.map(p=>`<option value="${esc(p.id)}">${esc(p.number||p.reference||p.concept||'Compra')} · ${esc(p.supplierName||'')} · ${money(purchaseBalance(p))}</option>`).join('');
   if(rows.some(p=>p.id===current))selectEl.value=current;
 }
@@ -282,13 +285,13 @@ async function reconcileGeneralSupplierPayments(){
   if(!confirm('Nexus aplicará los pagos generales existentes a las compras pendientes más antiguas de cada suplidor. No se crearán pagos nuevos ni movimientos de caja. ¿Continuar?'))return;
   try{
     const directPaid={};
-    state.supplierPayments.filter(p=>p.purchaseId).forEach(p=>{directPaid[p.purchaseId]=(directPaid[p.purchaseId]||0)+Number(p.amount||0);});
+    state.supplierPayments.filter(p=>p.purchaseId).forEach(p=>{directPaid[p.purchaseId]=(directPaid[p.purchaseId]||0)+purchaseCents(p.amount);});
     const remainingByPurchase={};
-    state.purchases.forEach(p=>{remainingByPurchase[p.id]=Math.max(0,Number(p.total||0)-(directPaid[p.id]||0));});
+    state.purchases.forEach(p=>{remainingByPurchase[p.id]=Math.max(0,purchaseCents(p.total)-(directPaid[p.id]||0));});
     const general=[...state.supplierPayments].filter(p=>!p.purchaseId).sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
     let updated=0,appliedTotal=0;
     for(const pay of general){
-      let remaining=Math.max(0,Number(pay.amount||0));
+      let remaining=Math.max(0,purchaseCents(pay.amount));
       const allocations=[];
       const purchases=[...state.purchases].filter(p=>p.supplierId===pay.supplierId && String(p.status||'')!=='Cancelada').sort(supplierPurchaseSort);
       for(const p of purchases){
@@ -296,14 +299,14 @@ async function reconcileGeneralSupplierPayments(){
         const bal=Math.max(0,remainingByPurchase[p.id]||0);
         if(bal<=0)continue;
         const applied=Math.min(bal,remaining);
-        allocations.push({purchaseId:p.id,purchaseNumber:p.number||p.reference||p.concept||'',amount:applied});
+        allocations.push({purchaseId:p.id,purchaseNumber:p.number||p.reference||p.concept||'',amount:applied/100});
         remainingByPurchase[p.id]=bal-applied; remaining-=applied; appliedTotal+=applied;
       }
       const before=JSON.stringify(paymentAllocations(pay));
       const after=JSON.stringify(allocations);
       if(before!==after){await updateDoc(docPath('supplierPayments',pay.id),{allocations,allocationUpdatedAt:new Date().toISOString()});updated++;}
     }
-    alert(`Reconciliación completada. ${updated} pago(s) general(es) actualizados. ${money(appliedTotal)} aplicado a compras.`);
+    alert(`Reconciliación completada. ${updated} pago(s) general(es) actualizados. ${money(appliedTotal/100)} aplicado a compras.`);
   }catch(err){console.error(err);alert('No se pudo reconciliar: '+(err?.message||err));}
 }
 function purchaseStatus(p){if(String(p.status||'')==='Cancelada')return 'Cancelada';const bal=purchaseBalance(p), paid=purchasePaid(p.id);if(bal<=0)return 'Pagada';if(p.dueDate && p.dueDate<today())return 'Vencida';return paid>0?'Parcial':'Pendiente';}
@@ -713,7 +716,7 @@ async function requestPlanChange(planId){
   alert(paymentUrl?'Solicitud registrada. Se abrió el enlace de pago. El plan se activa después de confirmarse el pago.':'Solicitud registrada. El dueño activará el plan después de confirmar el pago.');
 }
 function setVisuals(){const p=profile(), ind=industry(); if(p.plan!==currentPlanId()) p.plan=currentPlanId(); document.documentElement.style.setProperty('--brand',p.primaryColor||ind.color);document.documentElement.style.setProperty('--brand2',p.secondaryColor||'#0f172a');$('sideLogo').innerHTML=imgOrText(p.logoDashboard,ind.logo);$('dashboardLogo').innerHTML=imgOrText(p.logoDashboard,ind.logo);$('sideLogo').classList.toggle('has-logo',!!p.logoDashboard);$('dashboardLogo').classList.toggle('has-logo',!!p.logoDashboard);const authLogoEl=$('authLogo'); if(authLogoEl){authLogoEl.innerHTML='<img src="assets/logo.png" alt="Nexus Business PR">';}$('sideName').textContent=p.businessName||'Nexus Business';$('sideIndustry').textContent=ind.name;$('dashboardTitle').textContent=p.businessName||ind.name;$('dashboardText').textContent=p.slogan||'';$('faviconLink').href=p.favicon||$('faviconLink').href;$('planBadge').textContent=isTopPlan()?'👑 Plan Enterprise Activo':plan().name;$('sidePlan').innerHTML=isTopPlan()?'👑 Enterprise Activo':plan().name;$('sideQuota').textContent=isTopPlan()?'Funciones y registros ilimitados':`${state.clients.length}/${unlimited(limit('clients'))?'∞':limit('clients')} ${T('clientes')}`;const upgrade=$('sideUpgrade');if(upgrade){upgrade.hidden=isTopPlan();upgrade.disabled=isTopPlan();upgrade.setAttribute('aria-hidden',isTopPlan()?'true':'false');}}
-function nav(){const ind=industry();$('sideNav').innerHTML=ind.nav.filter(v=>v!=='services').flatMap(v=>v==='billing'?[v,'labor']:[v]).map(v=>`<button type="button" data-view="${v}" class="${state.activeView===v?'active':''} ${lockedModule(v)?'locked':''}">${T(industryTitle(v))}<span>${lockedModule(v)?'🔒':''}</span></button>`).join('');document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>show(b.dataset.view));}
+function nav(){const ind=industry();$('sideNav').innerHTML=ind.nav.filter(v=>v!=='services').flatMap(v=>v==='billing'?[v,'labor']:v==='purchases'?[v,'inventory']:[v]).map(v=>`<button type="button" data-view="${v}" class="${state.activeView===v?'active':''} ${lockedModule(v)?'locked':''}">${T(industryTitle(v))}<span>${lockedModule(v)?'🔒':''}</span></button>`).join('');document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{if(b.dataset.view==='reports')$('reportWorkspace').open=true;show(b.dataset.view);});}
 function input(label,id,type='text',val='',cls='',step=''){const extra=type==='number'?(step?` step="${step}" min="0"`:' step="0.01" min="0"'):'';return `<div class="${cls}"><label>${esc(label)}</label><input id="${id}" type="${type}" value="${esc(val)}" placeholder="${esc(label)}"${extra}></div>`;}
 function select(label,id,opts,val='',cls=''){return `<div class="${cls}"><label>${esc(label)}</label><select id="${id}">${opts.map(o=>`<option value="${esc(o.value)}" ${String(o.value)===String(val)?'selected':''}>${esc(o.label)}</option>`).join('')}</select></div>`;}
 
@@ -990,7 +993,7 @@ function startQuoteEdit(id){
   const cancel=$('cancelQuoteEdit'); if(cancel) cancel.classList.remove('hidden');
   const banner=$('quoteEditBanner');
   if(banner){ banner.classList.remove('hidden'); banner.innerHTML=`Editando <b>${esc(q.number||'Cotización')}</b>. Puedes cambiar cliente, estado, partidas, notas y términos.`; }
-  $('quoteForm')?.scrollIntoView({behavior:'smooth',block:'start'});
+  openV2Form('quoteForm');
 }
 async function editQuoteRecord(id){
   startQuoteEdit(id);
@@ -1037,7 +1040,7 @@ function startServiceEdit(id){
     const btn=$('serviceSubmitBtn'); if(btn) btn.textContent='Actualizar servicio';
     const cancel=$('cancelServiceEdit'); if(cancel) cancel.classList.remove('hidden');
     const banner=$('serviceEditBanner'); if(banner){ banner.textContent=`Editando: ${serviceTitle(s)} · ${s.clientName||''}`; banner.classList.remove('hidden'); }
-    $('serviceForm')?.scrollIntoView({behavior:'smooth',block:'start'});
+    openV2Form('serviceForm');
   },0);
 }
 function bindServiceProductivity(){
@@ -1264,10 +1267,10 @@ function forms(){const i=industry();
   $('teamForm').innerHTML=input('Nombre','tName')+input('Teléfono','tPhone')+input('Email','tEmail')+input('Identificación personal ID','tPersonalId')+input('Seguro Social','tSsn','text','','','')+input('Licencia de conducir','tDriverLicense')+select('Vehículo asignado','tAssignedVehicle',[{value:'',label:'Sin vehículo'}].concat(vehicleAssetOptions().map(a=>({value:a.id,label:assetLabel(a)}))))+input('Puesto / Rol','tRole')+select('Estado','tStatus',['Activo','Inactivo','Contratista'].map(x=>({value:x,label:x})))+input('Salario base','tSalary','number','0')+input('% Comisión','tRate','number','0')+input('% Retención','tRetention','number','0')+input('Fecha ingreso','tStart','date',today())+'<button class="primary" type="submit">Guardar</button>';
   $('assetForm').innerHTML=isGrooming()?groomingAssetForm():select('Cliente asignado','aClient',[{value:'',label:'Sin cliente'}].concat(state.clients.map(c=>({value:c.id,label:c.name}))))+input('Nombre del activo','aName')+select('Categoría','aCategory',['Equipo','Vehículo','Herramienta','Mobiliario','Infraestructura','Tecnología','Inventario Especial','Otro'].map(x=>({value:x,label:x})))+input('Marca','aBrand')+input('Modelo','aModel')+input('Número de serie','aSerial')+input('Ubicación','aLocation')+select('Estado','aStatus',['Activo','En uso','En garantía','Requiere mantenimiento','Fuera de servicio','Inactivo','Baja'].map(x=>({value:x,label:x})))+input('Valor estimado','aValue','number')+input('Fecha de registro','aDate','date',today())+input('Fecha de compra','aPurchaseDate','date')+input('Caducidad del activo/documento','aExpiration','date')+input('Vencimiento de garantía','aWarrantyExpiration','date')+input('Próximo mantenimiento','aNextMaintenance','date')+input('Garantía / vigencia','aWarranty','text','','wide')+input('Notas administrativas','aNotes','text','','wide')+'<button class="primary" type="submit">Guardar activo</button>';
   $('supplierForm').innerHTML=input('Nombre suplidor','supName')+input('Teléfono','supPhone')+input('WhatsApp','supWhatsapp')+input('Email','supEmail')+input('Contacto','supContact')+input('Categoría','supCategory')+input('Límite crédito','supCredit','number','0')+input('Balance inicial / deuda','supOpening','number','0')+i.supplierFields.map((f,n)=>input(f,'supF'+n,'text','','wide')).join('')+'<button class="primary" type="submit">Guardar suplidor</button>';
-  $('supplierPaymentForm').innerHTML=select('Suplidor','spSupplier',state.suppliers.map(s=>({value:s.id,label:`${s.name} · balance ${money(supplierBalance(s.id))}`})))+select('Compra relacionada','spPurchase',[{value:'',label:'Pago general · aplicar automáticamente a compras antiguas'}].concat(state.purchases.filter(p=>purchaseBalance(p)>0).map(p=>({value:p.id,label:`${p.number||p.concept} · ${p.supplierName} · ${money(purchaseBalance(p))}`}))))+input('Fecha','spDate','date',today())+select('Método','spMethod',['ATH Móvil','Stripe','PayPal','Transferencia','Cheque','Efectivo','Tarjeta'].map(x=>({value:x,label:x})))+input('Monto','spAmount','number')+input('Nota','spNote','text','','wide')+'<button class="primary" type="submit">Registrar pago</button><button id="reconcileSupplierPayments" type="button">Reconciliar pagos generales existentes</button>';
+  renderPaymentWizard($('supplierPaymentForm'),true);
   $('payrollForm').innerHTML=select(i.team,'prTeam',state.team.map(t=>({value:t.id,label:`${t.name} · balance ${money(teamBalance(t.id))} · ret. ${money(teamRetention(t.id))}`})))+input('Fecha','prDate','date',today())+input('Periodo','prPeriod','text')+input('Horas','prHours','number','0')+input('Horas extra','prOvertime','number','0')+input('Bruto','prGross','number')+input('Bonos / comisiones','prBonus','number','0')+input('Retenciones','prRetention','number','0')+select('Tipo retención','prRetentionType',retentionTypeOptions().map(x=>({value:x,label:x})))+input('Entidad / destino retención','prRetentionDest','text','Departamento de Hacienda')+input('Fecha límite retención','prRetentionDue','date',plusDays(15))+input('Adelantos','prAdvance','number','0')+input('Otros descuentos','prDeductions','number','0')+select('Método','prMethod',['ATH Móvil','Transferencia','Cheque','Efectivo','Tarjeta'].map(x=>({value:x,label:x})))+input('Nota','prNote','text','','wide')+'<button class="primary" type="submit">Registrar pago de nómina</button>';
   $('purchaseForm').innerHTML=purchaseOrderBaseFields();
-  $('paymentForm').innerHTML=select('Factura','pInvoice',state.invoices.filter(inv=>invoiceStatus(inv)!=='Cancelada' && invoiceBalance(inv)>0).map(inv=>({value:inv.id,label:`${inv.number} · ${inv.clientName} · balance ${money(invoiceBalance(inv))}`})))+input('Fecha','pDate','date',today())+select('Método','pMethod',['ATH Móvil','Stripe','PayPal','Transferencia','Cheque','Efectivo','Tarjeta'].map(x=>({value:x,label:x})))+input('Monto','pAmount','number')+input('Nota','pNote','text','','wide')+'<button class="primary" type="submit">Registrar cobro</button>';
+  renderPaymentWizard($('paymentForm'),false);
   $('cashForm').innerHTML=input('Fecha','xDate','date',today())+select('Tipo','xType',[{value:'Ingreso',label:'Ingreso'},{value:'Gasto',label:'Gasto'}])+input('Concepto','xConcept')+input('Monto','xAmount','number')+'<button class="primary" type="submit">Guardar movimiento</button>';
   const p=profile();$('settingsForm').innerHTML=`<div><label>${T('Industria')}</label><select id="set_industry">${Object.entries(INDUSTRIES).map(([id,x])=>`<option value="${id}" ${p.industry===id?'selected':''}>${T(x.name)}</option>`).join('')}</select></div><div><label>${T('Idioma')}</label><select id="set_language"><option value="es" ${(p.language||'es')==='es'?'selected':''}>Español</option><option value="en" ${(p.language||'es')==='en'?'selected':''}>English</option></select></div><div><label>${T('Plan activo')}</label><input value="${esc(activePlanName())}" disabled></div><div><label>Estado</label><input value="${esc(planRequestStatusText())}" disabled></div><div class="wide"><label>Servicios de esta industria</label><textarea id="set_services" rows="5" placeholder="Un servicio por línea">${esc(serviceOptions().join('\n'))}</textarea></div>`+input('Nombre comercial','set_businessName','text',p.businessName)+input('Eslogan','set_slogan','text',p.slogan)+input('Teléfono','set_phone','text',p.phone)+input('WhatsApp','set_whatsapp','text',p.whatsapp)+input('Email','set_email','text',p.email)+input('Website','set_web','text',p.web)+input('Dirección','set_address','text',p.address,'wide')+input('Registro comerciante','set_merchant','text',p.merchant)+input('Representante','set_representative','text',p.representative)+input('IVU %','set_tax','number',p.tax)+input('Meta diaria','set_dailyGoal','number',p.dailyGoal||'1000')+(p.industry==='transport'?input('Tarifa por milla','set_transportRatePerMile','number',p.transportRatePerMile||'2.50')+input('Cargo base ruta','set_transportBaseCharge','number',p.transportBaseCharge||'0'):'')+input('Color primario','set_primaryColor','color',p.primaryColor)+input('Color secundario','set_secondaryColor','color',p.secondaryColor)+`<div><label>Logo Dashboard</label><input id="set_logoDashboard" type="file" accept="image/*"><small class="muted">Actual: ${p.logoDashboard?'cargado':'sin logo'}</small></div><div><label>Logo PDF</label><input id="set_logoPdf" type="file" accept="image/*"><small class="muted">Actual: ${p.logoPdf?'cargado':'sin logo'}</small></div><div><label>Favicon</label><input id="set_favicon" type="file" accept="image/*"><small class="muted">Actual: ${p.favicon?'cargado':'sin favicon'}</small></div><div><label>Firma digital</label><input id="set_signature" type="file" accept="image/*"><small class="muted">Actual: ${p.signature?'cargada':'sin firma'}</small></div><div class="wide data-settings calendar-settings"><h3>Calendario y agenda</h3><p class="muted">Selecciona el calendario activo. El Dashboard y los mensajes de Seguimiento usarán este enlace automáticamente.</p><div class="form-grid"><div><label>Proveedor activo</label><select id="set_calendarProvider"><option value="confirmafy" ${(p.calendarProvider||'confirmafy')==='confirmafy'?'selected':''}>Confirmafy</option><option value="google" ${(p.calendarProvider||'confirmafy')==='google'?'selected':''}>Google Calendar</option></select></div><div><label>Enlace de Confirmafy</label><input id="set_confirmafyCalendarUrl" type="url" value="${esc(p.confirmafyCalendarUrl||OASIS_BOOKING_URL)}" placeholder="https://confirmafy.com/..."></div><div class="wide"><label>Enlace de Google Calendar</label><input id="set_googleCalendarUrl" type="url" value="${esc(p.googleCalendarUrl||'')}" placeholder="https://calendar.google.com/..."></div><div class="wide"><button id="testCalendarBtn" type="button">Abrir calendario configurado</button></div></div></div><div class="wide data-settings"><h3>Importar / Exportar</h3><p class="muted">Herramientas de respaldo, importación y mantenimiento de data. No elimina funciones del sistema.</p><div class="demo-buttons"><button id="exportBackupBtn" type="button">Exportar backup JSON</button><label class="file-action">Importar JSON<input id="importDataFile" type="file" accept="application/json,.json" hidden></label></div><small id="importDataStatus" class="muted"></small></div><div class="wide danger-zone"><h3>Zona peligrosa</h3><p class="muted">Borra toda la data de esta cuenta en Firebase. No borra el código ni la app publicada.</p><button id="wipeAllDataBtn" type="button" class="danger">Borrar toda la data de la app</button></div><div class="wide demo-settings"><h3>Demo</h3><div class="demo-buttons"><button id="loadDemoBtn" type="button" class="primary">Cargar demo</button><button id="cleanDemoBtn" type="button" class="danger">Borrar demo</button></div></div>`;
   limits();
@@ -1576,9 +1579,386 @@ function renderDirectory(){
   box.querySelectorAll('[data-client-summary]').forEach(b=>b.onclick=()=>showClientSummary(b.dataset.clientSummary));
 }
 
+function renderPaymentWizard(form,supplier){
+  if(form.dataset.saving==='true')return;
+  const prefix=supplier?'sp':'p';
+  const targetId=supplier?'spSupplier':'pInvoice';
+  const firstLabel=supplier?'Suplidor':'Factura';
+  const action=supplier?'Registrar pago':'Registrar cobro';
+  const firstStep=supplier?'Suplidor y compra':'Factura a cobrar';
+  const targetOptions=supplier
+    ?state.suppliers.map(x=>({value:x.id,label:`${x.name} · balance ${money(supplierBalance(x.id))}`}))
+    :state.invoices.filter(x=>invoiceStatus(x)!=='Cancelada'&&invoiceBalance(x)>0)
+      .map(x=>({value:x.id,label:`${x.number} · ${x.clientName} · balance ${money(invoiceBalance(x))}`}));
+  const focused=form.contains(document.activeElement)?document.activeElement.id:'';
+  const values=Object.fromEntries([...form.querySelectorAll('input,select')].map(field=>[field.id,field.value]));
+  const methods=['ATH Móvil','Stripe','PayPal','Transferencia','Cheque','Efectivo','Tarjeta'].map(x=>({value:x,label:x}));
+  form.innerHTML=`
+    <ol class="invoice-steps wide" aria-label="Pasos">
+      ${[firstStep,'Datos del pago','Revisar y guardar'].map((label,index)=>`<li><span>${index+1}</span>${label}</li>`).join('')}
+    </ol>
+    <div class="payment-wizard-panel wide" data-payment-step="0">
+      <h3 class="wide">${firstStep}</h3>
+      ${select(firstLabel,targetId,[{value:'',label:supplier?'Selecciona un suplidor':'Selecciona una factura'},...targetOptions])}
+      ${supplier?select('Compra relacionada','spPurchase',[]):''}
+    </div>
+    <div class="payment-wizard-panel wide" data-payment-step="1">
+      <h3 class="wide">Datos del pago</h3>
+      ${input('Fecha',prefix+'Date','date',reportLocalDate())}
+      ${select('Método',prefix+'Method',methods)}
+      ${input('Monto',prefix+'Amount','number')}
+      ${input('Nota (opcional)',prefix+'Note','text','','wide')}
+    </div>
+    <div class="wide payment-wizard-review" data-payment-step="2" aria-live="polite"></div>
+    <div class="edit-actions payment-wizard-actions">
+      <button type="button" data-payment-action="back">Atrás</button>
+      <button type="button" data-payment-action="cancel">Cancelar</button>
+      <button type="button" class="primary" data-payment-action="next">Continuar</button>
+      <button type="submit" class="primary">${action}</button>
+    </div>`;
+  for(const field of form.querySelectorAll('input,select')){
+    const label=field.previousElementSibling;
+    label.htmlFor=field.id;
+    if(field.id in values && field.id!=='spPurchase')field.value=values[field.id];
+  }
+  $(targetId).required=true;
+  $(prefix+'Date').required=true;
+  $(prefix+'Amount').required=true;
+  $(prefix+'Amount').min='0.01';
+  if(supplier){
+    syncSupplierPurchaseOptions();
+    if([...$('spPurchase').options].some(option=>option.value===values.spPurchase))$('spPurchase').value=values.spPurchase;
+  }
+  const step=$(targetId).value&&(!supplier||!values.spPurchase||$('spPurchase').value)?Number(form.dataset.step||0):0;
+  showPaymentStep(form,step);
+  if(focused)$(focused)?.focus({preventScroll:true});
+}
+
+function showPaymentStep(form,step){
+  form.dataset.step=step;
+  form.querySelectorAll('[data-payment-step]').forEach(panel=>{panel.hidden=Number(panel.dataset.paymentStep)!==step;});
+  form.querySelectorAll('.invoice-steps li').forEach((item,index)=>{
+    if(index===step)item.setAttribute('aria-current','step');
+    else item.removeAttribute('aria-current');
+    item.classList.toggle('complete',index<step);
+  });
+  form.querySelector('[data-payment-action="back"]').hidden=step===0;
+  form.querySelector('[data-payment-action="next"]').hidden=step===2;
+  form.querySelector('[type="submit"]').hidden=step!==2;
+  if(step!==2)return;
+  const supplier=form.id==='supplierPaymentForm';
+  const prefix=supplier?'sp':'p';
+  const selected=$(supplier?'spSupplier':'pInvoice').selectedOptions[0]?.textContent;
+  const amount=Number($(prefix+'Amount').value);
+  const purchase=supplier?$('spPurchase').selectedOptions[0]?.textContent:'';
+  const allocations=supplier&&!$('spPurchase').value?allocationsForGeneralPayment($('spSupplier').value,amount):[];
+  const rows=[
+    [supplier?'Suplidor':'Factura',selected],
+    ['Fecha del pago',$(prefix+'Date').value],
+    ['Método',$(prefix+'Method').value],
+    ['Monto',money(amount)]
+  ];
+  if(purchase)rows.push(['Aplicación',purchase]);
+  if(allocations.length){
+    rows.push(...allocations.map(entry=>[entry.purchaseNumber||'Compra',money(entry.amount)]));
+    const unapplied=purchaseCents(amount)-allocations.reduce((sum,entry)=>sum+purchaseCents(entry.amount),0);
+    if(unapplied>0)rows.push(['Sin aplicar a compras',money(unapplied/100)]);
+  }else if(supplier&&!$('spPurchase').value)rows.push(['Sin aplicar a compras',money(amount)]);
+  const note=$(prefix+'Note').value.trim();
+  if(note)rows.push(['Nota',note]);
+  form.querySelector('[data-payment-step="2"]').innerHTML=`<h3>Revisa antes de registrar</h3>
+    <dl>${rows.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
+}
+function resetPaymentWizard(form){
+  form.dataset.step='0';
+  form.replaceChildren();
+  renderPaymentWizard(form,form.id==='supplierPaymentForm');
+  form.closest('dialog').close();
+}
+function movePaymentWizard(form,action){
+  const step=Number(form.dataset.step||0);
+  if(action==='cancel'){resetPaymentWizard(form);return;}
+  if(action==='back'){showPaymentStep(form,step-1);return;}
+  if(step>=2)return;
+  const fields=form.querySelectorAll(`[data-payment-step="${step}"] input,[data-payment-step="${step}"] select`);
+  for(const field of fields)if(!field.reportValidity())return;
+  showPaymentStep(form,step+1);
+  const nextPanel=form.querySelector(`[data-payment-step="${step+1}"]`);
+  (nextPanel.querySelector('input,select')||form.querySelector('[type="submit"]')).focus();
+}
+function bindPaymentWizard(form,save){
+  form.noValidate=true;
+  form.closest('dialog').oncancel=event=>{
+    event.preventDefault();
+    if(form.dataset.saving!=='true')resetPaymentWizard(form);
+  };
+  form.onclick=event=>{
+    const action=event.target.closest('[data-payment-action]')?.dataset.paymentAction;
+    if(action&&form.dataset.saving!=='true')movePaymentWizard(form,action);
+  };
+  form.onchange=event=>{
+    if(event.target.id==='pInvoice')$('pAmount').value='';
+    if(event.target.id==='spSupplier')syncSupplierPurchaseOptions();
+    if(['spSupplier','spPurchase'].includes(event.target.id))$('spAmount').value='';
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(form.dataset.saving==='true')return;
+    if(form.dataset.step!=='2'){movePaymentWizard(form,'next');return;}
+    const button=form.querySelector('[type="submit"]');
+    const controls=form.querySelectorAll('button');
+    const originalLabel=button.textContent;
+    form.dataset.saving='true';
+    controls.forEach(control=>{control.disabled=true;});
+    button.textContent='Guardando…';
+    let saved=false;
+    try{saved=await save();}
+    catch(error){console.error(error);alert('No se pudo registrar el movimiento. Revisa la conexión e intenta de nuevo.');}
+    finally{
+      delete form.dataset.saving;
+      controls.forEach(control=>{control.disabled=false;});
+      button.textContent=originalLabel;
+      if(saved)resetPaymentWizard(form);
+    }
+  };
+}
+async function commitGuidedPayment(module,data,cash,invoiceUpdate){
+  const blocked=[module,'cashflow'].find(key=>!canCreate(key));
+  if(blocked){alert(`Límite alcanzado en plan ${plan().name}. Mejora tu plan.`);show('plans');return false;}
+  const paymentRef=doc(colPath(module));
+  const batch=writeBatch(db);
+  const stamps={createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+  batch.set(paymentRef,{...data,...stamps});
+  batch.set(doc(colPath('cashflow')),{...cash,amount:data.amount,date:data.date,sourceModule:module,sourceId:paymentRef.id,...stamps});
+  if(invoiceUpdate)batch.update(docPath('invoices',data.invoiceId),{...invoiceUpdate,updatedAt:serverTimestamp()});
+  await batch.commit();
+  return true;
+}
+async function saveGuidedPayroll(event){
+  event.preventDefault();
+  const team=teamBy($('prTeam').value);
+  if(!team.id){alert('Selecciona empleado/equipo.');return false;}
+  const number=id=>Number($(id)?.value||0);
+  const gross=number('prGross'),bonus=number('prBonus'),retention=number('prRetention');
+  const advance=number('prAdvance'),deductions=number('prDeductions');
+  const totalDeductions=retention+advance+deductions;
+  const net=Math.max(0,purchaseCents(gross+bonus-totalDeductions)/100);
+  const date=$('prDate').value,method=$('prMethod').value,note=$('prNote').value;
+  const retentionType=$('prRetentionType')?.value||'Hacienda';
+  const retentionDestination=$('prRetentionDest')?.value||'Departamento de Hacienda';
+  const retentionDueDate=$('prRetentionDue')?.value||plusDays(15);
+  if(!date||gross+bonus<=0){alert('Indica la fecha y el importe de la nómina.');return false;}
+  const entries=[
+    {amount:retention,type:retentionType,destination:retentionDestination,status:'Pendiente',dueDate:retentionDueDate,note},
+    {amount:advance,type:'Adelanto al empleado',destination:team.name,status:'Aplicada',dueDate:date,paidAt:date,note:'Adelanto descontado en nómina'},
+    {amount:deductions,type:'Descuento interno',destination:'Empresa',status:'Aplicada',dueDate:date,paidAt:date,note:'Descuento aplicado en nómina'}
+  ].filter(entry=>entry.amount>0);
+  const blocked=[['payroll',1],['cashflow',1],['payrollRetentions',entries.length]].find(([key,count])=>
+    count&&!unlimited(limit(key))&&(state[key]?.length||0)+count>limit(key));
+  if(blocked){alert(`Límite alcanzado en plan ${plan().name}. Mejora tu plan.`);show('plans');return false;}
+  const payroll=doc(colPath('payroll'));
+  const batch=writeBatch(db);
+  const stamps={createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+  const identity={teamId:team.id,teamName:team.name,date};
+  batch.set(payroll,{...identity,period:$('prPeriod').value,hours:number('prHours'),overtime:number('prOvertime'),
+    gross,bonus,retention,retentionType,retentionDestination,retentionDueDate,advance,deductions,totalDeductions,net,method,note,...stamps});
+  for(const entry of entries)batch.set(doc(colPath('payrollRetentions')),{...identity,payrollId:payroll.id,...entry,...stamps});
+  batch.set(doc(colPath('cashflow')),{sourceModule:'payroll',sourceId:payroll.id,date,type:'Gasto',
+    concept:`Nómina ${team.name}`,amount:net,note:`Bruto ${money(gross)} · Bonos ${money(bonus)} · Retenciones ${money(retention)} → ${retentionDestination} · Adelantos ${money(advance)} · Otros descuentos ${money(deductions)} · Neto ${money(net)}`,...stamps});
+  await batch.commit();
+  return true;
+}
+async function saveGuidedInvoicePayment(){
+  const inv=state.invoices.find(x=>x.id===$('pInvoice').value);
+  if(!inv||invoiceStatus(inv)==='Cancelada'){alert('Selecciona una factura activa.');return false;}
+  const amount=Number($('pAmount').value);
+  const date=$('pDate').value;
+  const method=$('pMethod').value;
+  if(!(amount>0)||!date||!method)return false;
+  const balance=invoiceBalance(inv);
+  if(purchaseCents(amount)>purchaseCents(balance)&&!confirm('El cobro excede el balance. ¿Registrar de todos modos?'))return false;
+  return commitGuidedPayment('payments',
+    {invoiceId:inv.id,invoiceNumber:inv.number,date,method,amount,note:$('pNote').value},
+    {type:'Ingreso',concept:`Cobro ${inv.number}`},
+    {status:purchaseCents(amount)>=purchaseCents(balance)?'Pagada':'Parcial',paymentMethod:method});
+}
+async function saveGuidedSupplierPayment(){
+  const supplier=supplierBy($('spSupplier').value);
+  if(!supplier.id){alert('Selecciona un suplidor.');return false;}
+  const purchaseId=$('spPurchase').value;
+  const purchase=state.purchases.find(x=>x.id===purchaseId);
+  if(purchaseId&&(!purchase||purchase.supplierId!==supplier.id)){alert('La compra seleccionada ya no está disponible para este suplidor.');return false;}
+  const amount=Number($('spAmount').value);
+  const date=$('spDate').value;
+  const method=$('spMethod').value;
+  if(!(amount>0)||!date||!method)return false;
+  if(purchase&&purchaseCents(amount)>purchaseCents(purchaseBalance(purchase))&&
+    !confirm('El pago excede el balance de esta compra. ¿Registrar de todos modos?'))return false;
+  const allocations=purchase?[]:allocationsForGeneralPayment(supplier.id,amount);
+  return commitGuidedPayment('supplierPayments',
+    {supplierId:supplier.id,supplierName:supplier.name,purchaseId,purchaseNumber:purchase?.number||purchase?.reference||'',
+      allocations,date,method,amount,note:$('spNote').value},
+    {type:'Gasto',concept:`Pago suplidor ${supplier.name}${purchase?' · '+(purchase.number||purchase.concept):''}`});
+}
+
+const guidedFormLayouts={
+  clientForm:['Nuevo cliente','Identificación y contacto','Dirección y detalles','cName cPhone cEmail','cName'],
+  supplierForm:['Nuevo suplidor','Identificación y contacto','Crédito y detalles','supName supPhone supEmail supContact','supName'],
+  teamForm:['Nuevo integrante','Datos del integrante','Puesto y compensación','tName tPhone tEmail tPersonalId tSsn tDriverLicense','tName'],
+  assetForm:['Nuevo activo','Cliente e identificación','Fechas y detalles','aClient aName aCategory aBrand aModel aSerial','aName'],
+  purchaseForm:['Nueva orden de compra','Suplidor y fechas','Artículos y costos','puSupplier puDate puDue puConcept puRef','puSupplier puDate puConcept'],
+  payrollForm:['Nuevo pago de nómina','Empleado y período','Importes y método','prTeam prDate prPeriod','prTeam prDate'],
+  cashForm:['Nuevo movimiento de caja','Fecha y tipo','Concepto e importe','xDate xType','xDate xConcept xAmount'],
+  quoteForm:['Nueva cotización','Cliente y fechas','Partidas y condiciones','qClient qAsset qTeam qDate qValid','qClient qDate qValid'],
+  serviceForm:['Nuevo servicio','Cliente y fecha','Trabajo y partidas','sClient sAsset sTeam sDate sScheduledTime','sClient sDate'],
+  contractForm:['Nuevo contrato','Cliente y vigencia','Alcance y condiciones','ctClient ctNumber ctDate ctPlace ctAddress ctStart ctEnd','ctClient ctDate'],
+  followupForm:['Nuevo seguimiento','Cliente y fecha','Tarea y recordatorio','fClient fAsset fDueDate','fTitle fDueDate']
+};
+let activeGuidedForm=null;
+
+function closeGuidedForm(){
+  const active=activeGuidedForm;
+  if(!active)return;
+  const {form,dialog,parent,stepListener}=active;
+  activeGuidedForm=null;
+  form.removeEventListener('submit',stepListener,true);
+  form.noValidate=false;
+  form.classList.remove('guided-record-form');
+  dialog.close();
+  parent.insertBefore(form,dialog);
+  dialog.remove();
+  state.editingServiceId=null;
+  state.editingQuoteId=null;
+  state.editingContractId=null;
+  state.contractQuoteDraft=null;
+  render();
+}
+
+function openGuidedForm(form){
+  if(activeGuidedForm)return;
+  const [newTitle,firstTitle,secondTitle,firstFields,required]=guidedFormLayouts[form.id];
+  const title={
+    quoteForm:state.editingQuoteId?'Editar cotización':newTitle,
+    serviceForm:state.editingServiceId?'Editar servicio':newTitle,
+    contractForm:state.editingContractId?'Editar contrato':newTitle
+  }[form.id]||newTitle;
+  const submit=form.querySelector('button[type="submit"]');
+  if(!submit)return;
+  const children=[...form.children];
+  const dialog=document.createElement('dialog');
+  const parent=form.parentNode;
+  dialog.className='invoice-wizard payment-dialog';
+  dialog.setAttribute('aria-labelledby','guidedRecordTitle');
+  dialog.innerHTML=`<div class="edit-panel"><header class="edit-head"><h2 id="guidedRecordTitle">${esc(title)}</h2></header></div>`;
+  parent.insertBefore(dialog,form);
+  dialog.firstElementChild.append(form);
+  form.classList.remove('v2-collapsible','v2-form-open');
+  form.classList.add('guided-record-form');
+  form.noValidate=true;
+  form.innerHTML=`<ol class="invoice-steps" aria-label="Pasos">${[firstTitle,secondTitle,'Revisar y guardar'].map((label,index)=>`<li><span>${index+1}</span>${esc(label)}</li>`).join('')}</ol>
+    <section class="guided-record-step"><h3>${esc(firstTitle)}</h3><div class="guided-record-grid"></div></section>
+    <section class="guided-record-step"><h3>${esc(secondTitle)}</h3><div class="guided-record-grid"></div></section>
+    <section class="guided-record-step" aria-live="polite"><h3>Revisar y guardar</h3><dl class="guided-summary"></dl></section>
+    <div class="edit-actions"><button type="button" data-guide-back>Atrás</button><button type="button" data-guide-cancel>Cancelar</button><button type="button" class="primary" data-guide-next>Continuar</button></div>`;
+  const panels=[...form.querySelectorAll('.guided-record-step')];
+  const grids=form.querySelectorAll('.guided-record-grid');
+  const primaryIds=new Set(firstFields.split(' '));
+  const requiredIds=new Set(required.split(' '));
+  const reviewFields=[];
+  for(const child of children){
+    if(child===submit)continue;
+    const fields=[...child.querySelectorAll('input,select,textarea')];
+    const panel=fields.some(field=>primaryIds.has(field.id))?0:1;
+    grids[panel].append(child);
+    for(const field of fields){
+      if(requiredIds.has(field.id))field.required=true;
+      const label=field.labels?.[0]||field.previousElementSibling;
+      if(field.id&&label?.tagName==='LABEL'){
+        label.htmlFor=field.id;
+        if(!['tSsn','tPersonalId','tDriverLicense','ctBody'].includes(field.id))reviewFields.push([field,label]);
+      }
+    }
+  }
+  const footer=form.querySelector('.edit-actions');
+  footer.append(submit);
+  const back=footer.querySelector('[data-guide-back]');
+  const next=footer.querySelector('[data-guide-next]');
+  const cancel=footer.querySelector('[data-guide-cancel]');
+  let step=0;
+  let saving=false;
+  function showStep(index){
+    step=index;
+    panels.forEach((panel,i)=>{panel.hidden=i!==index;});
+    form.querySelectorAll('.invoice-steps li').forEach((item,i)=>{
+      if(i===index)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current');
+      item.classList.toggle('complete',i<index);
+    });
+    back.hidden=index===0;
+    next.hidden=index===2;
+    submit.hidden=index!==2;
+    const summary=panels[2].querySelector('dl');
+    if(index===2){
+      const values=reviewFields.flatMap(([field,label])=>{
+        if(!field.value||field.type==='checkbox'||field.type==='hidden'||field.closest('.v2-combo-hidden'))return [];
+        const value=field.tagName==='SELECT'?field.selectedOptions[0]?.textContent:field.value;
+        return value?[`<div><dt>${esc(label.textContent)}</dt><dd>${esc(value)}</dd></div>`]:[];
+      });
+      const items={purchaseForm:'[data-purchase-total]',quoteForm:'#qItemsTotal',serviceForm:'#sItemsTotal'}[form.id];
+      const total=items&&form.querySelector(items)?.textContent;
+      if(total)values.push(`<div><dt>Partidas</dt><dd>${esc(total)}</dd></div>`);
+      summary.innerHTML=values.join('');
+    }
+    const heading=panels[index].querySelector('h3');
+    heading.tabIndex=-1;
+    heading.focus();
+    if(dialog.scrollTop)dialog.scrollTop=0;
+  }
+  function advance(){
+    for(const field of panels[step].querySelectorAll('input,select,textarea')){
+      if(field.getClientRects().length&&!field.reportValidity())return;
+    }
+    showStep(step+1);
+  }
+  const stepListener=async event=>{
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if(saving)return;
+    if(step<2){advance();return;}
+    saving=true;
+    for(const button of [submit,back,cancel])button.disabled=true;
+    try{
+      const saved=await form.onsubmit?.(event);
+      if(activeGuidedForm?.form===form&&(saved===true||state.activeView==='plans'))closeGuidedForm();
+    }catch(error){console.error(error);alert('No se pudo guardar. '+(error.message||''));}
+    finally{
+      saving=false;
+      for(const button of [submit,back,cancel])button.disabled=false;
+    }
+  };
+  form.addEventListener('submit',stepListener,true);
+  for(const button of form.querySelectorAll('#cancelServiceEdit,#cancelQuoteEdit,#cancelContractEdit')){
+    button.hidden=true;
+  }
+  next.onclick=advance;
+  back.onclick=()=>showStep(step-1);
+  cancel.onclick=closeGuidedForm;
+  dialog.oncancel=event=>{event.preventDefault();if(!saving)closeGuidedForm();};
+  activeGuidedForm={form,dialog,parent,stepListener};
+  dialog.showModal();
+  showStep(0);
+}
+document.addEventListener('nexus:open-guided-form',event=>openV2Form(event.detail));
+
 function openV2Form(formId){
   const form=$(formId);
   if(!form) return;
+  if(guidedFormLayouts[formId]){openGuidedForm(form);return;}
+  const dialog=form.closest('.payment-dialog');
+  if(dialog){
+    if(!dialog.open)dialog.showModal();
+    form.querySelector('[data-payment-step]:not([hidden]) :is(input,select)')?.focus();
+    return;
+  }
   form.classList.add('v2-form-open');
   const view=form.closest('.view');
   const btn=view?.querySelector('.v2-create-btn');
@@ -1614,8 +1994,11 @@ function collectInvoice(id){
   show('payments');
   setTimeout(()=>{
     if($('pInvoice')) $('pInvoice').value=inv.id;
-    if($('pDate')) $('pDate').value=today();
+    if($('pDate')) $('pDate').value=reportLocalDate();
     if($('pAmount')) $('pAmount').value=Number(bal).toFixed(2);
+    if($('pInvoice').value!==inv.id)return;
+    $('pNote').value='';
+    showPaymentStep($('paymentForm'),1);
     openV2Form('paymentForm');
   },60);
 }
@@ -1792,7 +2175,7 @@ function openContractFromQuote(id){
   state.editingContractId=null;
   state.contractQuoteDraft=contractFromQuote(q);
   show('contracts');
-  $('contractForm')?.scrollIntoView({behavior:'smooth',block:'start'});
+  openV2Form('contractForm');
 }
 function contractDraftFromForm(){
   const c=clientBy($('ctClient')?.value||'');
@@ -1924,7 +2307,7 @@ function renderContractsTable(){
   if($('contractsCount'))$('contractsCount').textContent=`${rows.length} contrato${rows.length===1?'':'s'}`;
   box.innerHTML=table(['Fecha','Contrato','Cliente','Servicio','Vigencia','Acción'],rows.map(c=>`<tr><td>${esc(c.date||'')}</td><td><b>${esc(c.number||'')}</b></td><td><b>${esc(c.clientName||'')}</b><br><span class="muted">${esc(c.address||'')}</span></td><td>${esc(c.service||'')}</td><td>${esc(c.startDate||'')}${c.endDate?' → '+esc(c.endDate):''}<br><span class="muted">${esc(c.frequency||'')}</span></td><td><div class="actions"><button type="button" data-contract-print="${c.id}">Imprimir / PDF</button><button type="button" data-contract-edit="${c.id}">Editar</button><button type="button" class="danger" data-contract-delete="${c.id}">Borrar</button></div></td></tr>`));
   box.querySelectorAll('[data-contract-print]').forEach(b=>b.onclick=()=>printServiceContract(b.dataset.contractPrint));
-  box.querySelectorAll('[data-contract-edit]').forEach(b=>b.onclick=()=>{state.editingContractId=b.dataset.contractEdit;renderContractForm();bindContractForm();window.scrollTo({top:0,behavior:'smooth'});});
+  box.querySelectorAll('[data-contract-edit]').forEach(b=>b.onclick=()=>{state.editingContractId=b.dataset.contractEdit;renderContractForm();bindContractForm();openV2Form('contractForm');});
   box.querySelectorAll('[data-contract-delete]').forEach(b=>b.onclick=async()=>{if(confirm('¿Borrar este contrato?'))await deleteDoc(docPath('contracts',b.dataset.contractDelete));});
 }
 function bindContractForm(){
@@ -1944,7 +2327,7 @@ function bindContractForm(){
       }
       state.contractQuoteDraft=null;
       alert('Contrato guardado correctamente.');
-      renderContractForm();bindContractForm();
+      return true;
     }catch(err){
       console.error('Error guardando contrato:',err);
       alert('No se pudo guardar el contrato. '+(err?.code==='permission-denied'?'Firestore no tiene autorizada la colección contracts. Actualiza las reglas de Firebase incluidas en esta versión.':(err?.message||err)));
@@ -1956,8 +2339,8 @@ forms=function(){__v90Forms();renderContractForm();};
 const __v90Tables=tables;
 tables=function(){__v90Tables();renderContractsTable();};
 
-function render(){return viewMemory.preserve(()=>renderContent());}
-function renderContent(){if(state.activeView==='labor')renderInvoiceLabor($('labor'),state.invoices,laborToday(),money,esc,invoiceStatus,previewInvoice);document.body.dataset.industry=profile().industry;setVisuals();nav();forms();enhancePurchaseForm();bindSearchableClientFields();bindContractForm();bindServiceItems();bindQuoteItems();bindServiceProductivity();if(isTransport()){['sOrigin','sDestination','sRouteMiles','sRouteRate','sRouteBase'].forEach(id=>$(id)&&($(id).oninput=updateTransportTotal));updateTransportTotal();}kpis();renderHomePolish();tables();renderModernHome();bindDirectoryControls();plans();renderWelcomeCenter();enforceModuleView();$('pageTitle').textContent=state.activeView==='dashboard'?'Inicio':T(industryTitle(state.activeView));$('pageSubtitle').textContent=state.activeView==='dashboard'?'Resumen simple de tu negocio':' ';applyLanguage();}
+function render(){if(activeGuidedForm)return;return viewMemory.preserve(()=>renderContent());}
+function renderContent(){if(state.activeView==='reports'&&$('reportWorkspace').open)renderReportOverview();if(state.activeView==='labor')renderInvoiceLabor($('labor'),state.invoices,laborToday(),money,esc,invoiceStatus,previewInvoice);document.body.dataset.industry=profile().industry;setVisuals();nav();forms();enhancePurchaseForm();bindSearchableClientFields();bindContractForm();bindServiceItems();bindQuoteItems();bindServiceProductivity();if(isTransport()){['sOrigin','sDestination','sRouteMiles','sRouteRate','sRouteBase'].forEach(id=>$(id)&&($(id).oninput=updateTransportTotal));updateTransportTotal();}kpis();renderHomePolish();tables();renderModernHome();bindDirectoryControls();plans();renderWelcomeCenter();enforceModuleView();syncPurchaseInventory();$('pageTitle').textContent=state.activeView==='dashboard'?'Inicio':T(industryTitle(state.activeView));$('pageSubtitle').textContent=state.activeView==='dashboard'?'Resumen simple de tu negocio':' ';applyLanguage();}
 async function add(c,data){if(!canCreate(c)){alert(`Límite alcanzado en plan ${plan().name}. Mejora tu plan.`);show('plans');return null;}if(c==='invoices')data={...data,number:await nextInvoiceNumber(db,uid(),state.invoices,data.date)};return await addDoc(colPath(c),{...data,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});}
 
 function showClientSummary(id){
@@ -1978,11 +2361,13 @@ async function duplicateInvoice(id){
   if(!canCreate('invoices')){alert('Límite de facturas alcanzado.');show('plans');return;}
   const copy={...inv,number:'INV-'+String(Date.now()).slice(-7),date:today(),dueDate:plusDays(15),status:'Pendiente',serviceId:'',createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
   delete copy.id; delete copy.createdAt; delete copy.updatedAt; delete copy.printedAt;
+  delete copy.inventoryUsage; delete copy.materialCost;
+  copy.items=copy.items?.map(({inventoryItemId,...item})=>item)||[];
   await add('invoices',copy);
 }
 async function cancelInvoice(id){
   if(!confirm('¿Cancelar esta factura?')) return;
-  await updateDoc(docPath('invoices',id),{status:'Cancelada',updatedAt:serverTimestamp()});
+  try{await cancelInvoiceInventory(id);}catch(error){alert(error.message);}
 }
 
 
@@ -1998,11 +2383,7 @@ async function remove(c,id){
   if(c==='invoices'){
     if(!confirm('¿Anular esta factura? Sus cobros saldrán de los totales y quedarán en el historial.'))return;
     try{
-      const ref=docPath(c,id);
-      await runTransaction(db,async tx=>{
-        const invoice=await tx.get(ref);
-        if(invoice.exists())tx.update(ref,{status:'Cancelada',voidedAt:serverTimestamp(),updatedAt:serverTimestamp()});
-      });
+      await cancelInvoiceInventory(id);
     }catch(error){alert('No se pudo anular la factura: '+error.message);}
     return;
   }
@@ -2314,6 +2695,243 @@ function bindInvoiceEditor(guided=false){
   if($('edit_invoice_taxPercent')) $('edit_invoice_taxPercent').oninput=recalc;
   recalc();
 }
+function inventoryIdentity(name, unit){
+  if(!name || name.length>100)throw new Error('Escribe un nombre de hasta 100 caracteres.');
+  return encodeURIComponent(name.normalize('NFC').toLowerCase().replace(/\s+/g,' '))+'~'+unit;
+}
+function inventoryUnitFields(){
+  return '<label>Unidad<select data-stock-unit><option value="unidad">Unidad</option><option value="pie">Pie</option><option value="libra">Libra</option><option value="gramo">Gramo</option></select></label>';
+}
+async function readStock(){
+  return stockRows(await getDocs(colPath('inventory')));
+}
+function stockRows(snap){
+  return snap.docs.map(row=>({id:row.id,...row.data()})).sort((a,b)=>a.name.localeCompare(b.name,'es'));
+}
+function bindInvoiceMaterials(editing){
+  editing.materials=[];
+  const fields=$('invoiceMaterialsFields'),list=$('invoiceMaterialsList'),open=$('invoiceMaterialsOpen');
+  const showMaterials=()=>{
+    list.innerHTML=editing.materials.map((line,index)=>`<div>
+      ${esc(line.name)} · ${line.used/1000} ${esc(line.unit)} · ${line.bill?'Facturado':'Costo interno'} · Costo ${money(line.cost/100)}
+      <button type="button" data-stock-remove="${index}">Quitar</button></div>`).join('');
+    list.querySelectorAll('[data-stock-remove]').forEach(button=>button.onclick=()=>{
+      editing.materials.splice(Number(button.dataset.stockRemove),1);
+      showMaterials();
+    });
+  };
+  open.onclick=async()=>{
+    open.disabled=true;
+    try{
+      const stock=await readStock();
+      if(state.editing!==editing)return;
+      fields.innerHTML=`<div class="form-grid">
+        <label>Buscar inventario<input type="search" data-stock-search placeholder="Nombre del material"></label>
+        <label>Material<select data-stock-item></select></label>
+        <div data-stock-new><label>Nombre del material<input data-stock-name maxlength="100"></label>
+          ${inventoryUnitFields()}<label>Cantidad comprada<input data-stock-received type="number" step="0.001"></label>
+          <label>Costo por unidad<input data-stock-cost type="number" step="0.01"></label></div>
+        <label>Cantidad usada<input data-stock-used type="number" step="0.001" value="1"></label>
+        <label>En la factura<select data-stock-bill><option value="internal">Costo interno</option><option value="bill">Cobrar por separado</option></select></label>
+        <label data-stock-sale hidden>Precio de venta por unidad<input data-stock-price type="number" step="0.01"></label>
+        <button type="button" data-stock-add>Agregar a la factura</button>
+        <button type="button" data-stock-close>Cerrar selector</button>
+        <p data-stock-error role="alert"></p></div>`;
+      const field=name=>fields.querySelector('[data-stock-'+name+']');
+      const populate=()=>{
+        const query=field('search').value.trim().toLocaleLowerCase('es');
+        const matches=stock.filter(row=>row.name.toLocaleLowerCase('es').includes(query));
+        field('item').innerHTML=matches.map(row=>`<option value="${esc(row.id)}">${esc(row.name)} · ${row.units/1000} ${esc(row.unit)} disponibles</option>`).join('')+
+          '<option value="">Crear material</option>';
+        field('new').hidden=Boolean(field('item').value);
+      };
+      field('search').oninput=populate;
+      field('item').onchange=()=>field('new').hidden=Boolean(field('item').value);
+      field('bill').onchange=()=>field('sale').hidden=field('bill').value!=='bill';
+      field('close').onclick=()=>{fields.replaceChildren();open.focus();};
+      field('add').onclick=()=>{
+        try{
+          const existing=stock.find(row=>row.id===field('item').value);
+          const unit=existing?.unit||field('unit').value;
+          const name=existing?.name||field('name').value.trim();
+          const id=existing?.id||inventoryIdentity(name,unit);
+          if(editing.materials.some(line=>line.id===id))throw Error('Quita la partida anterior para cambiar su cantidad.');
+          if(!existing&&stock.some(row=>row.id===id))throw Error('El material ya existe. Selecciónalo en el buscador.');
+          const used=inventoryQuantity(field('used').value);
+          const received=existing?0:inventoryQuantity(field('received').value);
+          const unitCost=existing?0:inventoryCents(field('cost').value);
+          const bill=field('bill').value==='bill';
+          const price=bill?inventoryCents(field('price').value):0;
+          const source=existing||receiveStock({name,unit,units:0,value:0},received,unitCost);
+          const {cost}=consumeStock(source,used);
+          editing.materials.push({id,name,unit,used,received,unitCost,bill,price,cost});
+          showMaterials();
+          fields.replaceChildren();
+          open.focus();
+        }catch(error){field('error').textContent=error.message;}
+      };
+      populate();
+      field('search').focus();
+    }catch(error){if(state.editing===editing)fields.textContent='Inventario no disponible: '+error.message;}
+    finally{open.disabled=false;}
+  };
+}
+
+async function saveInvoiceWithInventory(payload,materials){
+  const owner=uid();
+  const invoice=doc(colPath('invoices'));
+  const refs=materials.map(line=>docPath('inventory',line.id));
+  const number=await nextInvoiceNumber(db,owner,state.invoices,payload.date);
+  return runTransaction(db,async tx=>{
+    const snapshots=await Promise.all(refs.map(ref=>tx.get(ref)));
+    materials.forEach((line,index)=>{
+      const saved=snapshots[index].data();
+      if(line.received&&saved)throw Error(line.name+' ya existe. Selecciónalo desde el buscador.');
+      if(!line.received&&!saved)throw Error(line.name+' ya no está disponible.');
+      const current=saved||receiveStock({name:line.name,unit:line.unit,units:0,value:0},line.received,line.unitCost);
+      const {stock,cost}=consumeStock(current,line.used);
+      if(cost!==line.cost)throw Error('Cambió el costo de '+line.name+'. Quita el material y vuelve a seleccionarlo para revisar el margen.');
+      tx.set(refs[index],{...stock,updatedAt:serverTimestamp()},{merge:true});
+    });
+    tx.set(invoice,{...payload,number,inventoryUsage:materials,
+      materialCost:materials.reduce((sum,line)=>sum+line.cost,0)/100,
+      createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+    return invoice;
+  });
+}
+
+async function cancelInvoiceInventory(id){
+  const owner=uid();
+  const invoice=doc(db,'users',owner,'invoices',id);
+  const current=(await getDoc(invoice)).data();
+  if(!current||current.status==='Cancelada')return;
+  const returns=[];
+  for(const line of current.inventoryUsage||[]){
+    const answer=prompt(`Cantidad de ${line.name} devuelta al inventario (máximo ${line.used/1000} ${line.unit}). Escribe 0 si sigue instalado.`,'0');
+    if(answer===null)return;
+    if(answer.trim()==='0')continue;
+    const units=inventoryQuantity(answer);
+    if(units>line.used)throw Error('La devolución supera la cantidad utilizada.');
+    returns.push({id:line.id,name:line.name,units,cost:Math.round(line.cost*units/line.used)});
+  }
+  const refs=returns.map(line=>doc(db,'users',owner,'inventory',line.id));
+  await runTransaction(db,async tx=>{
+    const snapshot=await tx.get(invoice);
+    if(!snapshot.exists()||snapshot.data().status==='Cancelada')return;
+    const stocks=await Promise.all(refs.map(ref=>tx.get(ref)));
+    returns.forEach((line,index)=>{
+      const stock=stocks[index].data();
+      if(!stock)throw Error('Falta el registro de inventario de '+line.name+'.');
+      tx.update(refs[index],{units:stock.units+line.units,value:stock.value+line.cost,updatedAt:serverTimestamp()});
+    });
+    tx.update(invoice,{status:'Cancelada',voidedAt:serverTimestamp(),updatedAt:serverTimestamp(),
+      inventoryReturns:returns.map(({id,units,cost})=>({id,units,cost}))});
+  });
+}
+
+let stopPurchaseInventory;
+let currentInventoryRows=[];
+function syncPurchaseInventory(){
+  const list=$('inventoryReceiptList');
+  if(!auth.currentUser || state.activeView!=='inventory' || lockedModule('inventory')){
+    stopPurchaseInventory?.();
+    stopPurchaseInventory=null;
+    currentInventoryRows=[];
+    list.textContent='';
+    return;
+  }
+  if(stopPurchaseInventory)return;
+  list.textContent='Cargando existencias…';
+  stopPurchaseInventory=onSnapshot(colPath('inventory'),snapshot=>{
+    const stock=currentInventoryRows=stockRows(snapshot);
+    list.innerHTML=stock.length?table(['Material','Disponibles','Costo promedio','Acciones'],stock.map(row=>
+      `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td><td><button type="button" data-stock-action="receive" data-stock-id="${esc(row.id)}">Registrar compra</button> <button type="button" data-stock-action="remove" data-stock-id="${esc(row.id)}">Registrar salida</button></td></tr>`)):'Todavía no hay materiales registrados.';
+  },error=>{list.textContent='Inventario no disponible: '+error.message;});
+}
+
+function bindInventoryReceipts(){
+  const form=$('inventoryReceiptForm');
+  if(!form)return;
+  form.querySelector('[data-stock-receipt-unit]').innerHTML=inventoryUnitFields();
+  const status=$('inventoryReceiptStatus');
+  const dialog=$('inventoryReceiptDialog');
+  const errorMessage=$('inventoryReceiptError');
+  const cancel=$('cancelInventoryReceipt');
+  const button=form.querySelector('[type=submit]');
+  const unitField=form.querySelector('[data-stock-unit]');
+  const title=$('inventoryReceiptTitle');
+  const costLabel=$('inventoryReceiptCostLabel');
+  const referenceLabel=$('inventoryReceiptReferenceLabel');
+  let selectedStock=null;
+  let removing=false;
+  function resetMovement(){
+    selectedStock=null;
+    removing=false;
+    form.reset();
+    form.elements.material.readOnly=false;
+    unitField.disabled=false;
+    costLabel.hidden=false;
+    form.elements.cost.disabled=false;
+    form.elements.reference.required=false;
+    referenceLabel.firstElementChild.textContent='Referencia de compra';
+    title.textContent='Añadir material';
+    button.textContent='Registrar entrada';
+    errorMessage.textContent='';
+  }
+  $('inventoryReceiptList').addEventListener('click',event=>{
+    const action=event.target.closest('[data-stock-action]');
+    if(!action || dialog.open)return;
+    const stock=currentInventoryRows.find(row=>row.id===action.dataset.stockId);
+    if(!stock)return;
+    resetMovement();
+    selectedStock=stock;
+    removing=action.dataset.stockAction==='remove';
+    form.elements.material.value=stock.name;
+    form.elements.material.readOnly=true;
+    unitField.value=stock.unit;
+    unitField.disabled=true;
+    costLabel.hidden=removing;
+    form.elements.cost.disabled=removing;
+    form.elements.reference.required=removing;
+    referenceLabel.firstElementChild.textContent=removing?'Motivo de la salida':'Referencia de compra';
+    title.textContent=removing?'Registrar salida':'Registrar compra';
+    button.textContent=removing?'Guardar salida':'Registrar entrada';
+    dialog.showModal();
+    form.elements.quantity.focus();
+  });
+  cancel.onclick=()=>dialog.close();
+  dialog.oncancel=event=>{if(button.disabled)event.preventDefault();};
+  dialog.onclose=resetMovement;
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(button.disabled)return;
+    errorMessage.textContent='';
+    status.textContent='';
+    button.disabled=cancel.disabled=true;
+    try{
+      const name=form.elements.material.value.trim(),unit=form.querySelector('[data-stock-unit]').value;
+      const id=selectedStock?.id||inventoryIdentity(name,unit);
+      const units=inventoryQuantity(form.elements.quantity.value);
+      const cents=removing?0:inventoryCents(form.elements.cost.value);
+      const reference=form.elements.reference.value.trim();
+      if(removing&&!reference)throw new Error('Indica el motivo de la salida.');
+      const ref=docPath('inventory',id),receipt=doc(colPath('inventoryReceipts'));
+      await runTransaction(db,async tx=>{
+        const current=(await tx.get(ref)).data()||{name,unit,units:0,value:0};
+        const movement=removing?consumeStock(current,units):{stock:receiveStock(current,units,cents)};
+        tx.set(ref,{...movement.stock,updatedAt:serverTimestamp()},{merge:true});
+        tx.set(receipt,{itemId:id,units,reference,createdAt:serverTimestamp(),
+          ...(removing?{type:'adjustment-out',cost:movement.cost}:{unitCost:cents})});
+      });
+      form.reset();
+      dialog.close();
+      status.textContent=removing?'Salida registrada.':'Entrada registrada.';
+    }catch(error){errorMessage.textContent='No se registró el movimiento: '+error.message;}
+    finally{button.disabled=cancel.disabled=false;}
+  };
+}
+bindInventoryReceipts();
+
 function newInvoiceWizardHtml(inv,items){
   return `<ol class="invoice-steps" aria-label="Pasos de la factura">
     ${['Cliente y fechas','Partidas','Revisar y guardar'].map((label,index)=>`<li><span>${index+1}</span>${label}</li>`).join('')}
@@ -2332,6 +2950,8 @@ function newInvoiceWizardHtml(inv,items){
   <section data-invoice-step hidden>
     <div class="wizard-section-head"><h3 tabindex="-1">Partidas</h3><button id="edit_addInvoiceLine" type="button">+ Añadir partida</button></div>
     <div id="editInvoiceItemsBox" class="wizard-items">${invoiceEditorItemsHtml(items,true)}</div>
+    <button id="invoiceMaterialsOpen" type="button">+ Añadir material</button>
+    <div id="invoiceMaterialsList"></div><div id="invoiceMaterialsFields"></div>
     <label class="wizard-tax">IVU %<input id="edit_invoice_taxPercent" type="number" min="0" step="0.01" value="${esc(profile().tax??0)}"></label>
   </section>
   <section data-invoice-step hidden>
@@ -2357,7 +2977,9 @@ function readNewInvoiceCustomer(){
   return {client,date,dueDate};
 }
 function readNewInvoiceItems(){
+  const materials=state.editing.materials||[];
   const items=readInvoiceEditorItems().filter(item=>item.description||item.price||item.laborCategory);
+  items.push(...materials.filter(line=>line.bill).map(line=>({description:line.name,qty:line.used/1000,price:line.price/100,inventoryItemId:line.id})));
   const taxPercent=Number($('edit_invoice_taxPercent').value||0);
   if(!Number.isFinite(taxPercent)||taxPercent<0)throw new Error('Indica un porcentaje de IVU válido.');
   if(!items.length)throw new Error('Añade al menos una partida a la factura.');
@@ -2407,6 +3029,7 @@ function bindNewInvoiceWizard(modal,save){
         if(invalid){invalid.reportValidity();return;}
         const {client,date,dueDate}=readNewInvoiceCustomer();
         const {items,subtotal,ivu,total}=readNewInvoiceItems();
+        const materialCost=(state.editing.materials||[]).reduce((sum,line)=>sum+line.cost,0)/100;
         $('invoiceWizardReview').innerHTML=`
           <dl class="wizard-review-client"><div><dt>Cliente</dt><dd>${esc(client.name)}</dd></div>
             <div><dt>Fecha</dt><dd>${esc(niceDate(date))}</dd></div><div><dt>Vencimiento</dt><dd>${esc(niceDate(dueDate))}</dd></div></dl>
@@ -2414,7 +3037,8 @@ function bindNewInvoiceWizard(modal,save){
             <span>${esc(laborCategories[item.laborCategory]||'Materiales u otros cargos')} · ${item.qty} × ${money(item.price)}</span></div>
             <strong>${money(item.qty*item.price)}</strong></li>`).join('')}</ul>
           <dl class="wizard-review-totals"><div><dt>Subtotal</dt><dd>${money(subtotal)}</dd></div>
-            <div><dt>IVU</dt><dd>${money(ivu)}</dd></div><div><dt>Total</dt><dd>${money(total)}</dd></div></dl>`;
+            <div><dt>IVU</dt><dd>${money(ivu)}</dd></div><div><dt>Total</dt><dd>${money(total)}</dd></div>
+            ${state.editing.materials?.length?`<div><dt>Costo de materiales</dt><dd>${money(materialCost)}</dd></div><div><dt>Margen después de materiales, sin IVU</dt><dd>${money(subtotal-materialCost)}</dd></div>`:''}</dl>`;
         showStep(2);
       }else await save();
     }catch(err){setError(err.message);}
@@ -2516,7 +3140,7 @@ function editInvoiceRecord(id){
       editing.savingInvoice=true;
       saveButton.disabled=true;
       if(creating){
-        const ref=await add('invoices',payload);
+        const ref=editing.materials?.length?await saveInvoiceWithInventory(payload,editing.materials):await add('invoices',payload);
         if(!ref){editing.savingInvoice=false;closeEditModal();return;}
       }else{
         await updateDoc(docPath('invoices',id),{
@@ -2541,6 +3165,7 @@ function editInvoiceRecord(id){
     panel.setAttribute('aria-modal','true');
     panel.setAttribute('aria-labelledby','editTitle');
     bindNewInvoiceWizard(m,save);
+    if($('invoiceMaterialsOpen'))bindInvoiceMaterials(editing);
   }
 }
 async function savePaymentEdit(original,data){
@@ -2854,41 +3479,140 @@ function reportRows(type){
   return rows;
 }
 function csvEscape(v){return '"'+String(v??'').replace(/"/g,'""')+'"';}
-function exportReport(type){
-  if(lockedModule('reports')){alert('Reportes es premium.');show('plans');return;}
-  const rows=reportRows(type); if(!rows.length)return;
-  const csv=rows.map(r=>r.map(csvEscape).join(',')).join('\n');
-  const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+function exportReportSelection({key,rows}){
+  const csv=rows.map(row=>row.map(value=>csvEscape(
+    typeof value==='string'&&/^\s*[=+@-]/.test(value)?"'"+value:value
+  )).join(',')).join('\r\n');
+  const blob=new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8;'});
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(blob);
-  a.download=`nexus-${type||'reporte'}.csv`;
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),500);
+  const url=URL.createObjectURL(blob);
+  a.href=url;
+  a.download=`nexus-${key}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),500);
 }
-function currentReportType(){
-  const selected=document.querySelector('.report-option.selected:not(.report-hidden)') || document.querySelector('.report-option:not(.report-hidden)');
-  return selected?.dataset.reportType || 'executive';
+function setReportPeriod(){
+  const period=$('reportPeriod').value;
+  if(period==='custom')return;
+  const current=reportLocalDate();
+  const [year,month]=current.split('-');
+  const from={month:`${year}-${month}-01`,year:`${year}-01-01`};
+  $('reportFrom').value=from[period]||'';
+  $('reportTo').value=period==='all'?'':current;
+  renderReportOverview();
 }
-function selectReport(type){
-  document.querySelectorAll('.report-option').forEach(btn=>btn.classList.toggle('selected', btn.dataset.reportType===type));
+function reportLocalDate(){
+  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Puerto_Rico',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts();
+  return ['year','month','day'].map(key=>parts.find(part=>part.type===key).value).join('-');
 }
-function filterReportCenter(){
-  const q=($('reportSearch')?.value||'').toLowerCase().trim();
-  document.querySelectorAll('.report-option').forEach(item=>{
-    const hay=(item.dataset.reportName||item.textContent||'').toLowerCase();
-    item.classList.toggle('report-hidden', !!q && !hay.includes(q));
-  });
-  const selected=document.querySelector('.report-option.selected');
-  if(selected && selected.classList.contains('report-hidden')){
-    const first=document.querySelector('.report-option:not(.report-hidden)');
-    if(first) selectReport(first.dataset.reportType);
+let reportOverviewMetric='collected';
+let reportExportSelection=null;
+const reportDetailLabels={
+  purchases:'Compras',assetsClient:'Activos',receivable:'Por cobrar',suppliers:'Suplidores',
+  payroll:'Nómina',retentions:'Retenciones',quotes:'Cotizaciones',services:'Servicios',followups:'Seguimientos',
+  assetsStatus:'Activos por estado',executive:'Ejecutivo',ops:'Operaciones'
+};
+function reportDetailTable([header,...rows],format=(value)=>value){
+  const columns=header.map(value=>`<th scope="col">${esc(value)}</th>`).join('');
+  const cells=rows.map(row=>`<tr>${row.map((value,index)=>`<td>${esc(format(value,index))}</td>`).join('')}</tr>`).join('');
+  return `<table class="doc-table"><thead><tr>${columns}</tr></thead><tbody>${cells}</tbody></table>`;
+}
+function renderReportOverview(){
+  const root=$('reportOverview');
+  reportExportSelection=null;
+  const {from,to}=reportRange();
+  if(from&&to&&from>to){
+    root.innerHTML='<p role="status">La fecha inicial debe ser anterior o igual a la final.</p>';
+    return;
   }
+  const inPeriod=date=>date&&(!from||date>=from)&&(!to||date<=to);
+  const invoices=state.invoices.filter(inv=>!inv.voidedAt&&!/^(cancelad[ao]|anulad[ao])$/i.test(String(inv.status||'').trim()));
+  const invoiced=invoices.map(inv=>({
+    date:cashDate(inv.date||inv.createdAt),concept:`${inv.number||'Factura'} · ${inv.clientName||''}`,amount:inv.total
+  })).filter(row=>inPeriod(row.date));
+  const datedRecords=[
+    ...state.payments,...state.cashflow,...state.payroll,...state.supplierPayments,...state.payrollRetentions
+  ];
+  const years=new Set(datedRecords.flatMap(row=>[cashDate(row.date),cashDate(row.paidAt)])
+    .filter(inPeriod).map(date=>date.slice(0,4)));
+  const cash=[...years].flatMap(year=>buildCashLedger(state,`${year}-01-01`).rows).filter(row=>inPeriod(row.date));
+  const total=rows=>rows.reduce((sum,row)=>sum+purchaseCents(row.amount),0)/100;
+  const income=cash.filter(row=>row.type!=='Gasto');
+  const expenses=cash.filter(row=>row.type==='Gasto');
+  const collected=income.filter(row=>row.sourceModule==='payments');
+  const metrics={
+    invoiced:{label:'Facturado',rows:invoiced},collected:{label:'Cobrado de facturas',rows:collected},
+    income:{label:'Entradas de caja',rows:income},expenses:{label:'Salidas de caja',rows:expenses}
+  };
+  const key=reportOverviewMetric;
+  const metric=metrics[key];
+  const title=metric?.label||reportDetailLabels[key];
+  const detailRows=metric
+    ?[['Fecha','Concepto','Importe'],...[...metric.rows].sort((a,b)=>b.date.localeCompare(a.date))
+      .map(row=>[row.date,row.concept||'Movimiento',purchaseCents(row.amount)/100])]
+    :reportRows(key);
+  const table=reportDetailTable(detailRows,(value,index)=>metric&&index===2?money(value):value??'');
+  reportExportSelection={key,title,rows:detailRows,table,from,to};
+  const disabled=detailRows.length<=1?' disabled':'';
+  const months=new Map();
+  for(const row of cash){
+    const month=row.date.slice(0,7);
+    const sums=months.get(month)||[0,0];
+    sums[row.type==='Gasto'?1:0]+=purchaseCents(row.amount);
+    months.set(month,sums);
+  }
+  const max=Math.max(1,...[...months.values()].flatMap(pair=>pair.map(Math.abs)));
+  const dateLabel=(date,options)=>new Intl.DateTimeFormat('es-PR',{...options,timeZone:'UTC'}).format(new Date(date));
+  const trend=[...months].sort(([a],[b])=>a.localeCompare(b)).map(([month,sums])=>`
+    <div class="report-month"><strong>${dateLabel(month+'-01',{month:'short',year:'numeric'})}</strong>
+    ${sums.map((value,index)=>`<div class="report-bar-row"><span>${index?'Salidas':'Entradas'}</span><span class="report-track" aria-hidden="true"><i class="${index?'out':''}" style="width:${Math.abs(value)*100/max}%"></i></span><b>${money(value/100)}</b></div>`).join('')}</div>`).join('');
+  root.innerHTML=`
+    <section class="report-insights" aria-label="Resumen financiero">
+      <header><div><h2>Resumen financiero</h2><p>${esc(from||'Desde el inicio')} · ${esc(to||'Todo el historial')}</p></div>
+      <div class="report-net"><span>Resultado de caja</span><strong>${money(total(income)-total(expenses))}</strong></div></header>
+      <div class="report-metrics">${Object.entries(metrics).map(([key,metric])=>`
+        <button type="button" data-report-metric="${key}" aria-pressed="${key===reportOverviewMetric}">
+          <span>${metric.label}</span><strong>${money(total(metric.rows))}</strong><small>${metric.rows.length} registros · Ver detalle</small>
+        </button>`).join('')}</div>
+    </section>
+    <div class="report-detail-toolbar">
+      <div class="report-detail-buttons" role="group" aria-label="Selecciona qué revisar o exportar">
+        ${Object.entries(reportDetailLabels).map(([id,label])=>`<button type="button" data-report-metric="${id}" aria-pressed="${id===key}">${esc(label)}</button>`).join('')}
+      </div>
+      <div class="report-download-actions">
+        <strong>Exportar ${esc(title.toLowerCase())}</strong>
+        <button type="button" class="primary" data-report-export="csv"${disabled}>CSV</button>
+        <button type="button" data-report-export="pdf"${disabled}>PDF</button>
+      </div>
+    </div>
+    <div class="report-analysis">
+      <section class="report-chart"><h3>Movimiento de caja por mes</h3><div class="report-chart-content">${trend||'<p>Sin movimientos de caja en este período.</p>'}</div></section>
+      <section id="reportBreakdown" class="report-breakdown" tabindex="-1"><h3>${esc(title)}</h3>
+        ${key==='assetsClient'||key==='assetsStatus'?'<p>Inventario actual</p>':''}
+        ${detailRows.length>1?`<div class="report-breakdown-scroll">${table}</div>`:'<p>Sin registros en esta vista.</p>'}
+      </section>
+    </div>`;
 }
-function downloadCurrentPreview(){
-  const btn=$('downloadPreview'); if(btn) btn.click();
+async function downloadReportSelection(format,button){
+  const selection=reportExportSelection;
+  if(!selection||selection.rows.length<=1||lockedModule('reports'))return;
+  if(format==='csv'){exportReportSelection(selection);return;}
+  button.disabled=true;
+  try{
+    const {key,title,table,from,to}=selection;
+    const period=key.startsWith('assets')?'Inventario actual':`${from||'Desde el inicio'} · ${to||'Todo el historial'}`;
+    const pdf=await generatePreviewPdf(docHeader(title)+`<p>${esc(period)}</p>`+table+docFooter());
+    pdf.save(`nexus-${key}.pdf`);
+  }catch(error){
+    console.error(error);
+    alert('No se pudo generar el PDF.');
+  }finally{button.disabled=false;}
 }
 
 function bindForms(){
-  $('clientForm').onsubmit=e=>{e.preventDefault();add('clients',{name:$('cName').value,phone:$('cPhone').value,email:$('cEmail').value,city:$('cCity').value,address:$('cAddress').value,accessNotes:$('cAccessNotes')?.value||'',gpsUrl:$('cGpsUrl')?.value||'',altName:$('cAltName')?.value||'',altPhone:$('cAltPhone')?.value||'',altEmail:$('cAltEmail')?.value||'',tags:readClientTags('cTags'),notes:$('cNotes')?.value||''});e.target.reset();};
+  $('clientForm').onsubmit=async e=>{e.preventDefault();const saved=await add('clients',{name:$('cName').value,phone:$('cPhone').value,email:$('cEmail').value,city:$('cCity').value,address:$('cAddress').value,accessNotes:$('cAccessNotes')?.value||'',gpsUrl:$('cGpsUrl')?.value||'',altName:$('cAltName')?.value||'',altPhone:$('cAltPhone')?.value||'',altEmail:$('cAltEmail')?.value||'',tags:readClientTags('cTags'),notes:$('cNotes')?.value||''});if(!saved)return false;e.target.reset();return true;};
   $('serviceForm').onsubmit=async e=>{
     e.preventDefault();
     const c=state.clients.find(x=>x.id===$('sClient').value)||{},t=state.team.find(x=>x.id===$('sTeam').value)||{},a=assetBy($('sAsset')?.value||'');
@@ -2918,46 +3642,45 @@ function bindForms(){
       });
       resetServiceEditMode();
     }else{
-      await add('services',payload);
+      if(!await add('services',payload))return false;
     }
     }catch(err){alert('No se pudo guardar el servicio: '+err.message);return;}
     e.target.reset();
     if($('sDate')) $('sDate').value=today();
     setServiceItems([]);
     if(isTransport()) updateTransportTotal();
+    return true;
   };
   $('cancelServiceEdit') && ($('cancelServiceEdit').onclick=()=>{ $('serviceForm').reset(); if($('sDate')) $('sDate').value=today(); setServiceItems([]); resetServiceEditMode(); if(isTransport()) updateTransportTotal(); });
-  if($('quoteForm')) $('quoteForm').onsubmit=async e=>{e.preventDefault();const c=clientBy($('qClient')?.value||'');if(!c.id)return alert('Selecciona cliente.');const a=assetBy($('qAsset')?.value||'');if(!validateGroomingPet(c.id,a))return;const t=teamBy($('qTeam')?.value||'');const items=getQuoteItems();const subtotal=serviceItemsTotal(items);const ivu=subtotal*taxRate();const payload={clientId:c.id,clientName:c.name,assetId:a.id||'',assetName:a.id?assetName(a):'',teamId:t.id||'',teamName:t.name||'',date:$('qDate').value,validUntil:$('qValid').value,status:$('qStatus').value,priority:$('qPriority').value,serviceType:$('qServiceType').value,title:$('qTitle').value,items,subtotal,ivu,taxPercent:taxPercent(),total:subtotal+ivu,notes:$('qNotes').value,terms:$('qTerms').value,updatedAt:serverTimestamp()};if(state.editingQuoteId){await updateDoc(docPath('quotes',state.editingQuoteId),payload);resetQuoteEditMode();}else{await add('quotes',{number:quoteNumber(),...payload});}e.target.reset();setQuoteItems([{description:'',qty:1,price:''}]);};
+  if($('quoteForm')) $('quoteForm').onsubmit=async e=>{e.preventDefault();const c=clientBy($('qClient')?.value||'');if(!c.id)return alert('Selecciona cliente.');const a=assetBy($('qAsset')?.value||'');if(!validateGroomingPet(c.id,a))return;const t=teamBy($('qTeam')?.value||'');const items=getQuoteItems();const subtotal=serviceItemsTotal(items);const ivu=subtotal*taxRate();const payload={clientId:c.id,clientName:c.name,assetId:a.id||'',assetName:a.id?assetName(a):'',teamId:t.id||'',teamName:t.name||'',date:$('qDate').value,validUntil:$('qValid').value,status:$('qStatus').value,priority:$('qPriority').value,serviceType:$('qServiceType').value,title:$('qTitle').value,items,subtotal,ivu,taxPercent:taxPercent(),total:subtotal+ivu,notes:$('qNotes').value,terms:$('qTerms').value,updatedAt:serverTimestamp()};if(state.editingQuoteId){await updateDoc(docPath('quotes',state.editingQuoteId),payload);resetQuoteEditMode();}else if(!await add('quotes',{number:quoteNumber(),...payload}))return false;e.target.reset();setQuoteItems([{description:'',qty:1,price:''}]);return true;};
   if($('cancelQuoteEdit')) $('cancelQuoteEdit').onclick=()=>{resetQuoteEditMode();$('quoteForm')?.reset();setQuoteItems([{description:'',qty:1,price:''}]);};
-  $('teamForm').onsubmit=e=>{e.preventDefault();const v=assetBy($('tAssignedVehicle')?.value||'');add('team',{name:$('tName').value,phone:$('tPhone').value,email:$('tEmail').value,personalId:$('tPersonalId')?.value||'',ssn:formatSSNInput($('tSsn')?.value||''),driverLicense:$('tDriverLicense')?.value||'',assignedVehicleId:v.id||'',assignedVehicleName:v.id?assetName(v):'',role:$('tRole').value,status:$('tStatus')?.value||'Activo',salary:Number($('tSalary').value||0),rate:Number($('tRate').value||0),retention:Number($('tRetention').value||0),startDate:$('tStart').value});e.target.reset();};
-  $('assetForm').onsubmit=e=>{e.preventDefault();const c=clientBy($('aClient')?.value||'');if(isGrooming()&&!c.id)return alert('Selecciona el dueño de la mascota.');if(isGrooming()&&!$('aName').value.trim())return alert('Escribe el nombre de la mascota.');add('assets',{clientId:c.id||'',clientName:c.name||'',industry:profile().industry||'hvac',name:$('aName').value,category:$('aCategory')?.value||'Mascota',brand:$('aBrand')?.value||'',model:$('aModel')?.value||'',serial:$('aSerial')?.value||'',location:$('aLocation')?.value||'',status:$('aStatus')?.value||'Activo',value:Number($('aValue')?.value||0),date:$('aDate').value,purchaseDate:$('aPurchaseDate')?.value||'',expirationDate:$('aExpiration')?.value||'',warrantyExpirationDate:$('aWarrantyExpiration')?.value||'',nextMaintenanceDate:$('aNextMaintenance')?.value||'',warranty:$('aWarranty')?.value||'',notes:$('aNotes').value,...(isGrooming()?groomingAssetData():{})});e.target.reset();};
-  $('supplierForm').onsubmit=e=>{e.preventDefault();add('suppliers',{name:$('supName').value,phone:$('supPhone').value,whatsapp:$('supWhatsapp')?.value||'',email:$('supEmail').value,contact:$('supContact')?.value||'',category:$('supCategory')?.value||'',creditLimit:Number($('supCredit')?.value||0),openingBalance:Number($('supOpening').value||0),fields:industry().supplierFields.map((_,n)=>$('supF'+n)?.value||'')});e.target.reset();};
-  $('supplierPaymentForm').onclick=e=>{if(e.target?.id==='reconcileSupplierPayments')reconcileGeneralSupplierPayments();};
-  $('supplierPaymentForm').onchange=e=>{if(e.target?.id==='spSupplier')syncSupplierPurchaseOptions();};
-  $('supplierPaymentForm').onsubmit=async e=>{
-    e.preventDefault();
-    const s=supplierBy($('spSupplier').value);if(!s.id)return alert('Selecciona suplidor.');
-    const pu=state.purchases.find(x=>x.id===($('spPurchase')?.value||''))||{};
-    if(pu.id&&pu.supplierId!==s.id)return alert('La compra seleccionada pertenece a otro suplidor.');
-    const amount=Number($('spAmount').value||0);if(!(amount>0))return alert('Escribe un monto válido.');
-    const allocations=pu.id?[]:allocationsForGeneralPayment(s.id,amount);
-    const supplierPaymentRef=await add('supplierPayments',{supplierId:s.id,supplierName:s.name,purchaseId:pu.id||'',purchaseNumber:pu.number||pu.reference||'',allocations,date:$('spDate').value,method:$('spMethod').value,amount,note:$('spNote').value});
-    if(!supplierPaymentRef)return;
-    await add('cashflow',{sourceModule:'supplierPayments',sourceId:supplierPaymentRef?.id||'',date:$('spDate').value,type:'Gasto',concept:`Pago suplidor ${s.name}${pu.id?' · '+(pu.number||pu.concept):''}`,amount});
-    e.target.reset();
-    if(!pu.id&&allocations.length){alert(`Pago registrado. ${money(allocations.reduce((a,x)=>a+Number(x.amount||0),0))} aplicado automáticamente a ${allocations.length} compra(s) pendiente(s).`);}
-  };
-  $('payrollForm').onsubmit=async e=>{e.preventDefault();const t=teamBy($('prTeam').value);if(!t.id)return alert('Selecciona empleado/equipo.');const gross=Number($('prGross').value||0),bonus=Number($('prBonus')?.value||0),retention=Number($('prRetention')?.value||0),ded=Number($('prDeductions').value||0),adv=Number($('prAdvance')?.value||0),retType=$('prRetentionType')?.value||'Hacienda',retDest=$('prRetentionDest')?.value||'Departamento de Hacienda',retDue=$('prRetentionDue')?.value||plusDays(15),net=Math.max(0,gross+bonus-retention-ded-adv);const payrollRef=await add('payroll',{teamId:t.id,teamName:t.name,date:$('prDate').value,period:$('prPeriod').value,hours:Number($('prHours')?.value||0),overtime:Number($('prOvertime')?.value||0),gross,bonus,retention,retentionType:retType,retentionDestination:retDest,retentionDueDate:retDue,advance:adv,deductions:ded,totalDeductions:retention+ded+adv,net,method:$('prMethod').value,note:$('prNote').value});const payrollId=payrollRef?.id||'';if(!payrollId)return;if(retention>0){await add('payrollRetentions',{payrollId,teamId:t.id,teamName:t.name,date:$('prDate').value,type:retType,destination:retDest,amount:retention,status:'Pendiente',dueDate:retDue,note:$('prNote').value});}if(adv>0){await add('payrollRetentions',{payrollId,teamId:t.id,teamName:t.name,date:$('prDate').value,type:'Adelanto al empleado',destination:t.name,amount:adv,status:'Aplicada',dueDate:$('prDate').value,paidAt:$('prDate').value,note:'Adelanto descontado en nómina'});}if(ded>0){await add('payrollRetentions',{payrollId,teamId:t.id,teamName:t.name,date:$('prDate').value,type:'Descuento interno',destination:'Empresa',amount:ded,status:'Aplicada',dueDate:$('prDate').value,paidAt:$('prDate').value,note:'Descuento aplicado en nómina'});}await add('cashflow',{sourceModule:'payroll',sourceId:payrollId,date:$('prDate').value,type:'Gasto',concept:`Nómina ${t.name}`,amount:net,note:`Bruto ${money(gross)} · Bonos ${money(bonus)} · Retenciones ${money(retention)} → ${retDest} · Adelantos ${money(adv)} · Otros descuentos ${money(ded)} · Neto ${money(net)}`});e.target.reset();};
-  $('purchaseForm').onsubmit=e=>{e.preventDefault();savePurchaseOrder(e.target);};
-  $('paymentForm').onsubmit=async e=>{e.preventDefault();const inv=state.invoices.find(x=>x.id===$('pInvoice').value);if(!inv)return alert('Selecciona factura.');if(invoiceStatus(inv)==='Cancelada')return alert('No se puede cobrar una factura cancelada.');const amount=Number($('pAmount').value||0);if(amount<=0)return alert('Monto inválido.');const bal=invoiceBalance(inv);if(amount>bal+0.01 && !confirm('El cobro excede el balance. ¿Registrar de todos modos?')) return;const selectedMethod=$('pMethod').value;const paymentRef=await add('payments',{invoiceId:inv.id,invoiceNumber:inv.number,date:$('pDate').value,method:selectedMethod,amount,note:$('pNote').value});if(!paymentRef)return;await add('cashflow',{sourceModule:'payments',sourceId:paymentRef?.id||'',date:$('pDate').value,type:'Ingreso',concept:`Cobro ${inv.number}`,amount});const newBal=Math.max(0,bal-amount);await updateDoc(docPath('invoices',inv.id),{status:newBal<=0?'Pagada':amount>0?'Parcial':invoiceStatus(inv),paymentMethod:selectedMethod,updatedAt:serverTimestamp()});e.target.reset();};
-  $('cashForm').onsubmit=e=>{e.preventDefault();add('cashflow',{origin:'manual',date:$('xDate').value,type:$('xType').value,concept:$('xConcept').value,amount:Number($('xAmount').value||0)});e.target.reset();};
+  $('teamForm').onsubmit=async e=>{e.preventDefault();const v=assetBy($('tAssignedVehicle')?.value||'');const saved=await add('team',{name:$('tName').value,phone:$('tPhone').value,email:$('tEmail').value,personalId:$('tPersonalId')?.value||'',ssn:formatSSNInput($('tSsn')?.value||''),driverLicense:$('tDriverLicense')?.value||'',assignedVehicleId:v.id||'',assignedVehicleName:v.id?assetName(v):'',role:$('tRole').value,status:$('tStatus')?.value||'Activo',salary:Number($('tSalary').value||0),rate:Number($('tRate').value||0),retention:Number($('tRetention').value||0),startDate:$('tStart').value});if(!saved)return false;e.target.reset();return true;};
+  $('assetForm').onsubmit=async e=>{e.preventDefault();const c=clientBy($('aClient')?.value||'');if(isGrooming()&&!c.id)return alert('Selecciona el dueño de la mascota.');if(isGrooming()&&!$('aName').value.trim())return alert('Escribe el nombre de la mascota.');const saved=await add('assets',{clientId:c.id||'',clientName:c.name||'',industry:profile().industry||'hvac',name:$('aName').value,category:$('aCategory')?.value||'Mascota',brand:$('aBrand')?.value||'',model:$('aModel')?.value||'',serial:$('aSerial')?.value||'',location:$('aLocation')?.value||'',status:$('aStatus')?.value||'Activo',value:Number($('aValue')?.value||0),date:$('aDate').value,purchaseDate:$('aPurchaseDate')?.value||'',expirationDate:$('aExpiration')?.value||'',warrantyExpirationDate:$('aWarrantyExpiration')?.value||'',nextMaintenanceDate:$('aNextMaintenance')?.value||'',warranty:$('aWarranty')?.value||'',notes:$('aNotes').value,...(isGrooming()?groomingAssetData():{})});if(!saved)return false;e.target.reset();return true;};
+  $('supplierForm').onsubmit=async e=>{e.preventDefault();const saved=await add('suppliers',{name:$('supName').value,phone:$('supPhone').value,whatsapp:$('supWhatsapp')?.value||'',email:$('supEmail').value,contact:$('supContact')?.value||'',category:$('supCategory')?.value||'',creditLimit:Number($('supCredit')?.value||0),openingBalance:Number($('supOpening').value||0),fields:industry().supplierFields.map((_,n)=>$('supF'+n)?.value||'')});if(!saved)return false;e.target.reset();return true;};
+  bindPaymentWizard($('supplierPaymentForm'),saveGuidedSupplierPayment);
+  $('reconcileSupplierPayments').onclick=reconcileGeneralSupplierPayments;
+  $('payrollForm').onsubmit=saveGuidedPayroll;
+  $('purchaseForm').onsubmit=e=>{e.preventDefault();return savePurchaseOrder(e.target);};
+  bindPaymentWizard($('paymentForm'),saveGuidedInvoicePayment);
+  $('cashForm').onsubmit=async e=>{e.preventDefault();if(!(Number($('xAmount').value)>0)||!$('xConcept').value.trim())return alert('Escribe un concepto y un monto mayor que cero.');const saved=await add('cashflow',{origin:'manual',date:$('xDate').value,type:$('xType').value,concept:$('xConcept').value,amount:Number($('xAmount').value||0)});if(!saved)return false;e.target.reset();return true;};
   $('saveSettings').onclick=saveSettings;
   $('newInvoice').onclick=()=>editInvoiceRecord();
-  document.querySelectorAll('.report-option').forEach(b=>b.onclick=()=>selectReport(b.dataset.reportType));
-  if($('reportViewBtn')) $('reportViewBtn').onclick=()=>{if(lockedModule('reports')){alert('Reportes es premium.');show('plans');return;}preview(currentReportType());};
-  if($('reportPdfBtn')) $('reportPdfBtn').onclick=()=>{if(lockedModule('reports')){alert('Reportes es premium.');show('plans');return;}preview(currentReportType());setTimeout(downloadCurrentPreview,250);};
-  if($('reportExportBtn')) $('reportExportBtn').onclick=()=>exportReport(currentReportType());
-  if($('reportSearch')) $('reportSearch').oninput=filterReportCenter;
+  $('reportPeriod').onchange=setReportPeriod;
+  for(const id of ['reportFrom','reportTo'])$(id).onchange=()=>{
+    $('reportPeriod').value='custom';
+    renderReportOverview();
+  };
+  $('reportWorkspace').ontoggle=()=>{if($('reportWorkspace').open)renderReportOverview();};
+  $('reportOverview').onclick=event=>{
+    const download=event.target.closest('[data-report-export]');
+    if(download){downloadReportSelection(download.dataset.reportExport,download);return;}
+    const button=event.target.closest('[data-report-metric]');
+    if(!button)return;
+    reportOverviewMetric=button.dataset.reportMetric;
+    renderReportOverview();
+    $('reportOverview').querySelector(`[data-report-metric="${reportOverviewMetric}"]`)?.focus();
+  };
+  setReportPeriod();
   $('printPreview').onclick=(event)=>{const html=event?.html||state.previewHtml||$('reportPreview').innerHTML;const w=event?.printWindow||open('','_blank');if(!w){alert('El navegador bloqueó la ventana de impresión. Permite ventanas emergentes para este sitio e intenta nuevamente.');return;}const preview=state.previewDocument;const origin=previewOrigin;
   const invoiceRef=preview?.type==='invoice' && html===state.sharedPreviewHtml ? docPath('invoices',preview.id) : null;
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title></title><link rel="stylesheet" href="styles.css?v=98"><style>@page{size:letter;margin:.38in;}html,body{margin:0!important;padding:0!important;background:#fff!important;width:100%!important;}body{display:block!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}.doc-page{box-sizing:border-box!important;width:100%!important;max-width:none!important;min-height:calc(11in - .76in)!important;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important;transform:none!important;zoom:1!important;display:flex!important;flex-direction:column!important;overflow:visible!important;}.doc-body{flex:1 1 auto!important;padding:0 0 .08in 0!important;}.doc-foot,.clean-doc-footer{position:static!important;margin-top:auto!important;text-align:center!important;}.doc-table,.clean-items{width:100%!important;table-layout:fixed!important;}.clean-items td,.clean-items th{overflow-wrap:anywhere!important;word-break:normal!important;}@media print{html,body{width:100%!important;height:auto!important}.doc-page{page-break-after:auto!important;break-after:auto!important}}</style></head><body>${html}<script>window.addEventListener('load',()=>setTimeout(()=>{window.focus();window.print();},500));<\/script></body></html>`);
@@ -3148,7 +3871,7 @@ function renderFollowupsTable(){
 function bindFollowupForm(){
   if(!$('followupForm') || $('followupForm').dataset.bound==='1') return;
   $('followupForm').dataset.bound='1';
-  $('followupForm').onsubmit=e=>{e.preventDefault();const c=clientBy($('fClient')?.value||''),a=assetBy($('fAsset')?.value||'');if(!validateGroomingPet(c.id,a))return;add('followups',{clientId:c.id||'',clientName:c.name||'',assetId:a.id||'',assetName:a.id?assetName(a):'',type:$('fType').value,title:$('fTitle').value,dueDate:$('fDueDate').value,intervalMonths:Number($('fInterval').value||0),status:$('fStatus').value,priority:$('fPriority').value,channel:$('fChannel').value,note:$('fNote').value,sourceType:'manual',sourceId:''});e.target.reset();};
+  $('followupForm').onsubmit=async e=>{e.preventDefault();const c=clientBy($('fClient')?.value||''),a=assetBy($('fAsset')?.value||'');if(!validateGroomingPet(c.id,a))return;const saved=await add('followups',{clientId:c.id||'',clientName:c.name||'',assetId:a.id||'',assetName:a.id?assetName(a):'',type:$('fType').value,title:$('fTitle').value,dueDate:$('fDueDate').value,intervalMonths:Number($('fInterval').value||0),status:$('fStatus').value,priority:$('fPriority').value,channel:$('fChannel').value,note:$('fNote').value,sourceType:'manual',sourceId:''});if(!saved)return false;e.target.reset();return true;};
 }
 function reportRange(){return {from:$('reportFrom')?.value||'',to:$('reportTo')?.value||''};}
 function reportDateOf(row,type){
@@ -3160,14 +3883,18 @@ function reportDateOf(row,type){
 }
 function inReportRange(row,type){
   const {from,to}=reportRange(); if(!from && !to) return true;
-  const d=String(reportDateOf(row,type)||'').slice(0,10); if(!d) return false;
+  const value=reportDateOf(row,type);
+  const d=cashDate(typeof value==='number'?{seconds:value}:value);
+  if(!d)return false;
   if(from && d<from) return false; if(to && d>to) return false; return true;
 }
 let reportInvoiceSources=null;
 function withFilteredState(type,fn){
   const old={services:state.services,quotes:state.quotes,followups:state.followups,invoices:state.invoices,payments:state.payments,payroll:state.payroll,payrollRetentions:state.payrollRetentions,purchases:state.purchases,supplierPayments:state.supplierPayments,cashflow:state.cashflow,assets:state.assets};
   const previousInvoiceSources=reportInvoiceSources;
+  const previousPaymentSources=reportPaymentSources;
   reportInvoiceSources=old.invoices;
+  reportPaymentSources=old.payments;
   try{
     state.services=old.services.filter(x=>inReportRange(x,'services'));
     state.quotes=old.quotes.filter(x=>inReportRange(x,'quotes'));
@@ -3180,7 +3907,7 @@ function withFilteredState(type,fn){
     state.supplierPayments=old.supplierPayments.filter(x=>inReportRange(x,'supplierPayments'));
     state.cashflow=old.cashflow.filter(x=>inReportRange(x,'cashflow'));
     return fn();
-  }finally{reportInvoiceSources=previousInvoiceSources;Object.assign(state,old);}
+  }finally{reportInvoiceSources=previousInvoiceSources;reportPaymentSources=previousPaymentSources;Object.assign(state,old);}
 }
 function selectedReportPeriodHtml(){const {from,to}=reportRange();return (from||to)?`<p><b>Periodo:</b> ${esc(from||'Inicio')} al ${esc(to||'Hoy')}</p>`:'';}
 function previewFollowupsReport(){
@@ -3226,7 +3953,7 @@ const portalPublisher=createPortalSyncScheduler({getState:()=>state,getOwner:()=
 function scheduleEnabledPortalSync(){portalPublisher.markAll();}
 async function load(){portalPublisher.reset();portalLoadedCollections.clear();const loadingOwner=uid();unsub.forEach(x=>x());unsub=[];const snap=await getDoc(profRef());if(uid()!==loadingOwner)return;if(!snap.exists())await setDoc(profRef(),defaultProfile());unsub.push(onSnapshot(profRef(),s=>{if(uid()!==loadingOwner)return;state.profile=s.data()||defaultProfile();scheduleEnabledPortalSync();render();employeeCommand.schedule();}));COLS.forEach(c=>unsub.push(onSnapshot(colPath(c),s=>{if(uid()!==loadingOwner)return;const rows=s.docs.map(d=>({id:d.id,...d.data()}));state[c]=HISTORY_MODULES.has(c)?sortedHistory(rows):rows;portalLoadedCollections.add(c);if(portalRequiredCollections.includes(c))portalPublisher.observe(c,state[c]);portalPublisher.flush();$('syncStatus').textContent=T('Sincronizado');render();if(['team','services','clients','assets'].includes(c))employeeCommand.schedule();},e=>{$('syncStatus').textContent=T('Firebase bloqueado');console.error(e);})));}
 let previousAccountId='';
-authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){employeeCommand.reset();COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
+authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){employeeCommand.reset();stopPurchaseInventory?.();stopPurchaseInventory=null;$('inventoryReceiptList').textContent='';$('inventoryReceiptStatus').textContent='';$('inventoryReceiptForm').reset();$('inventoryReceiptDialog').close();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
 
 /* V66 — Search Center por módulo
    Añade buscadores propios sin eliminar funciones existentes. */
@@ -3938,7 +4665,7 @@ async function savePurchaseOrder(form){
   const data={supplierId:supplier.id,supplierName:supplier.name,supplierAddress:supplier.address||'',supplierPhone:supplier.phone||'',supplierEmail:supplier.email||'',date:purchaseField(form,'puDate').value,dueDate:purchaseField(form,'puDue').value,concept:purchaseField(form,'puConcept').value.trim(),reference:purchaseField(form,'puRef').value.trim(),items,subtotal,tax,total:Math.round((subtotal+tax)*100)/100,status:purchaseField(form,'puStatus').value,note:purchaseField(form,'puNote').value,updatedAt:serverTimestamp()};
   if(!id&&!canCreate('purchases'))return alert('Has alcanzado el límite de compras de tu plan.');
   const button=form.querySelector('[type=submit]');button.disabled=true;
-  try{await persistPurchaseOrder(ref,data);if(form.closest('#purchaseEditModal'))form.closest('#purchaseEditModal').remove();if(form.isConnected)form.reset();render();}catch(error){alert('No se guardó la orden: '+error.message);}finally{if(button.isConnected)button.disabled=false;}
+  try{await persistPurchaseOrder(ref,data);if(form.closest('#purchaseEditModal'))form.closest('#purchaseEditModal').remove();if(form.isConnected)form.reset();render();return true;}catch(error){alert('No se guardó la orden: '+error.message);}finally{if(button.isConnected)button.disabled=false;}
 }
 async function persistPurchaseOrder(ref,data=null){
   return runTransaction(db,async transaction=>{

@@ -9,6 +9,7 @@
     clients:['👥','VENTAS','Clientes','Personas, contactos, historial y próximos pasos.'],
     directory:['📍','CLIENTES','Directorio','Direcciones y rutas de tus clientes.'],
     contracts:['📄','VENTAS','Contratos','Contratos relacionados a clientes y servicios.'],
+    contracts:['▤','VENTAS','Contratos','Acuerdos y condiciones de servicio.'],
     quotes:['🧾','VENTAS','Cotizaciones','Crea, aprueba y convierte cotizaciones.'],
     followups:['↻','VENTAS','Seguimiento','Pendientes, mantenimientos y oportunidades.'],
     services:['🛠','OPERACIÓN','Servicios','Trabajos, estados y facturación.'],
@@ -18,6 +19,7 @@
     payments:['✓','FINANZAS','Cobros','Registra pagos y actualiza balances.'],
     cashflow:['∿','FINANZAS','Flujo de caja','Entradas y salidas del negocio.'],
     purchases:['▥','FINANZAS','Compras','Compras y cuentas por pagar.'],
+    inventory:['▣','OPERACIÓN','Inventario','Existencias y entradas de materiales.'],
     suppliers:['◫','FINANZAS','Suplidores','Crédito, compras y balances.'],
     supplierPayments:['→','FINANZAS','Pagos a suplidores','Pagos y conciliación.'],
     payroll:['$','FINANZAS','Nómina','Pagos y retenciones del equipo.'],
@@ -29,6 +31,9 @@
   const formFor=view=>view?.querySelector('form.form-grid')||null;
   function setFormOpen(form,open){
     if(!form)return;
+    const dialog=form.closest('.payment-dialog');
+    if(dialog){if(open&&!dialog.open){dialog.showModal();form.querySelector('select')?.focus();}return;}
+    if(open&&form.hasAttribute('data-guided-form')){document.dispatchEvent(new CustomEvent('nexus:open-guided-form',{detail:form.id}));return;}
     form.classList.toggle('v2-form-open',open);
     if(open)setTimeout(()=>form.scrollIntoView({behavior:'smooth',block:'start'}),30);
   }
@@ -41,7 +46,7 @@
   function setupForms(){
     document.querySelectorAll('#appShell .view').forEach(view=>{
       const form=formFor(view);
-      if(form && view.id!=='settings') form.classList.add('v2-collapsible');
+      if(form && !form.closest('.payment-dialog') && view.id!=='settings') form.classList.add('v2-collapsible');
     });
   }
   function setupModules(){
@@ -81,7 +86,7 @@
         if(form && id!=='settings'){
           const btn=document.createElement('button');
           btn.type='button';btn.className='school-module-primary';
-          btn.textContent=id==='payments'?'＋ Registrar cobro':id==='payroll'?'＋ Registrar pago':'＋ Nuevo';
+          btn.textContent=id==='inventory'?'＋ Añadir material':id==='payments'?'＋ Registrar cobro':['payroll','supplierPayments'].includes(id)?'＋ Registrar pago':'＋ Nuevo';
           btn.onclick=()=>setFormOpen(form,true);
           actions.appendChild(btn);
         }
