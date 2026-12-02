@@ -81,7 +81,7 @@
         if(form && id!=='settings'){
           const btn=document.createElement('button');
           btn.type='button';btn.className='school-module-primary';
-          btn.textContent=id==='payments'?'＋ Registrar cobro':id==='payroll'?'＋ Registrar pago':'＋ Nuevo';
+          btn.textContent=id==='payments'?'＋ Registrar cobro':['payroll','supplierPayments'].includes(id)?'＋ Registrar pago':'＋ Nuevo';
           btn.onclick=()=>setFormOpen(form,true);
           actions.appendChild(btn);
         }
