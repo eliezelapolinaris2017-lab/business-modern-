@@ -2830,20 +2830,22 @@ async function cancelInvoiceInventory(id){
 }
 
 let stopPurchaseInventory;
+let currentInventoryRows=[];
 function syncPurchaseInventory(){
   const list=$('inventoryReceiptList');
   if(!auth.currentUser || state.activeView!=='inventory' || lockedModule('inventory')){
     stopPurchaseInventory?.();
     stopPurchaseInventory=null;
+    currentInventoryRows=[];
     list.textContent='';
     return;
   }
   if(stopPurchaseInventory)return;
   list.textContent='Cargando existencias…';
   stopPurchaseInventory=onSnapshot(colPath('inventory'),snapshot=>{
-    const stock=stockRows(snapshot);
-    list.innerHTML=stock.length?table(['Material','Disponibles','Costo promedio'],stock.map(row=>
-      `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td></tr>`)):'Todavía no hay materiales registrados.';
+    const stock=currentInventoryRows=stockRows(snapshot);
+    list.innerHTML=stock.length?table(['Material','Disponibles','Costo promedio','Acciones'],stock.map(row=>
+      `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td><td><button type="button" data-stock-action="receive" data-stock-id="${esc(row.id)}">Registrar compra</button> <button type="button" data-stock-action="remove" data-stock-id="${esc(row.id)}">Registrar salida</button></td></tr>`)):'Todavía no hay materiales registrados.';
   },error=>{list.textContent='Inventario no disponible: '+error.message;});
 }
 
@@ -2856,9 +2858,50 @@ function bindInventoryReceipts(){
   const errorMessage=$('inventoryReceiptError');
   const cancel=$('cancelInventoryReceipt');
   const button=form.querySelector('[type=submit]');
+  const unitField=form.querySelector('[data-stock-unit]');
+  const title=$('inventoryReceiptTitle');
+  const costLabel=$('inventoryReceiptCostLabel');
+  const referenceLabel=$('inventoryReceiptReferenceLabel');
+  let selectedStock=null;
+  let removing=false;
+  function resetMovement(){
+    selectedStock=null;
+    removing=false;
+    form.reset();
+    form.elements.material.readOnly=false;
+    unitField.disabled=false;
+    costLabel.hidden=false;
+    form.elements.cost.disabled=false;
+    form.elements.reference.required=false;
+    referenceLabel.firstElementChild.textContent='Referencia de compra';
+    title.textContent='Añadir material';
+    button.textContent='Registrar entrada';
+    errorMessage.textContent='';
+  }
+  $('inventoryReceiptList').addEventListener('click',event=>{
+    const action=event.target.closest('[data-stock-action]');
+    if(!action || dialog.open)return;
+    const stock=currentInventoryRows.find(row=>row.id===action.dataset.stockId);
+    if(!stock)return;
+    resetMovement();
+    selectedStock=stock;
+    removing=action.dataset.stockAction==='remove';
+    form.elements.material.value=stock.name;
+    form.elements.material.readOnly=true;
+    unitField.value=stock.unit;
+    unitField.disabled=true;
+    costLabel.hidden=removing;
+    form.elements.cost.disabled=removing;
+    form.elements.reference.required=removing;
+    referenceLabel.firstElementChild.textContent=removing?'Motivo de la salida':'Referencia de compra';
+    title.textContent=removing?'Registrar salida':'Registrar compra';
+    button.textContent=removing?'Guardar salida':'Registrar entrada';
+    dialog.showModal();
+    form.elements.quantity.focus();
+  });
   cancel.onclick=()=>dialog.close();
   dialog.oncancel=event=>{if(button.disabled)event.preventDefault();};
-  dialog.onclose=()=>{errorMessage.textContent='';};
+  dialog.onclose=resetMovement;
   form.onsubmit=async event=>{
     event.preventDefault();
     if(button.disabled)return;
@@ -2867,18 +2910,23 @@ function bindInventoryReceipts(){
     button.disabled=cancel.disabled=true;
     try{
       const name=form.elements.material.value.trim(),unit=form.querySelector('[data-stock-unit]').value;
-      const id=inventoryIdentity(name,unit);
-      const units=inventoryQuantity(form.elements.quantity.value),cents=inventoryCents(form.elements.cost.value);
+      const id=selectedStock?.id||inventoryIdentity(name,unit);
+      const units=inventoryQuantity(form.elements.quantity.value);
+      const cents=removing?0:inventoryCents(form.elements.cost.value);
+      const reference=form.elements.reference.value.trim();
+      if(removing&&!reference)throw new Error('Indica el motivo de la salida.');
       const ref=docPath('inventory',id),receipt=doc(colPath('inventoryReceipts'));
       await runTransaction(db,async tx=>{
         const current=(await tx.get(ref)).data()||{name,unit,units:0,value:0};
-        tx.set(ref,{...receiveStock(current,units,cents),updatedAt:serverTimestamp()},{merge:true});
-        tx.set(receipt,{itemId:id,units,unitCost:cents,reference:form.elements.reference.value.trim(),createdAt:serverTimestamp()});
+        const movement=removing?consumeStock(current,units):{stock:receiveStock(current,units,cents)};
+        tx.set(ref,{...movement.stock,updatedAt:serverTimestamp()},{merge:true});
+        tx.set(receipt,{itemId:id,units,reference,createdAt:serverTimestamp(),
+          ...(removing?{type:'adjustment-out',cost:movement.cost}:{unitCost:cents})});
       });
       form.reset();
       dialog.close();
-      status.textContent='Entrada registrada.';
-    }catch(error){errorMessage.textContent='No se registró la entrada: '+error.message;}
+      status.textContent=removing?'Salida registrada.':'Entrada registrada.';
+    }catch(error){errorMessage.textContent='No se registró el movimiento: '+error.message;}
     finally{button.disabled=cancel.disabled=false;}
   };
 }

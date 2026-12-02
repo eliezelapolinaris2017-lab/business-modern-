@@ -253,9 +253,9 @@
               <div class="guided-record-grid">
                 <label>Material<input name="material" required maxlength="100"></label>
                 <div data-stock-receipt-unit></div>
-                <label>Cantidad recibida<input name="quantity" type="number" required min="0.001" step="0.001"></label>
-                <label>Costo por unidad<input name="cost" type="number" required min="0" step="0.01"></label>
-                <label>Referencia de compra<input name="reference"></label>
+                <label id="inventoryReceiptQuantityLabel">Cantidad<input name="quantity" type="number" required min="0.001" step="0.001"></label>
+                <label id="inventoryReceiptCostLabel">Costo por unidad<input name="cost" type="number" required min="0" step="0.01"></label>
+                <label id="inventoryReceiptReferenceLabel"><span>Referencia de compra</span><input name="reference"></label>
               </div>
               <div id="inventoryReceiptError" role="alert"></div>
               <div class="edit-actions">
@@ -357,7 +357,7 @@
   </div>
 
   <script type="module" src="payment-links.js?v=51"></script>
-  <script type="module" src="app.js?v=161-tarjeta-inventario"></script>
+  <script type="module" src="app.js?v=162-movimientos-inventario"></script>
   <script src="nexus-v2.js?v=guided-modules-115" defer></script>
 </body>
 </html>
