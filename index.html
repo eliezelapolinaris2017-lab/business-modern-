@@ -37,7 +37,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="labor-report.css?v=2">
-  <link rel="stylesheet" href="invoice-wizard.css?v=2">
+  <link rel="stylesheet" href="invoice-wizard.css?v=3">
 </head>
 <body>
   <section id="authScreen" class="auth-screen">
@@ -242,7 +242,7 @@
       <section id="assets" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="assetsTitle">Activos</h2><span id="assetsLimit" class="limit-chip"></span></div><form id="assetForm" class="form-grid"></form><div id="assetsTable"></div></div></section>
       <section id="payroll" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="payrollTitle">Nómina / Pagos equipo</h2><span id="payrollLimit" class="limit-chip"></span></div><form id="payrollForm" class="form-grid"></form><div id="payrollTable"></div><div id="retentionsTable" class="retention-center"></div></div></section>
       <section id="suppliers" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="suppliersTitle">Suplidores</h2><span id="suppliersLimit" class="limit-chip"></span></div><form id="supplierForm" class="form-grid"></form><div id="suppliersTable"></div></div></section>
-      <section id="supplierPayments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="supplierPaymentsTitle">Pagos a suplidores</h2><span id="supplierPaymentsLimit" class="limit-chip"></span></div><form id="supplierPaymentForm" class="form-grid invoice-wizard payment-wizard"></form><div class="supplier-reconcile"><button id="reconcileSupplierPayments" type="button">Reconciliar pagos generales existentes</button></div><div id="supplierPaymentsTable"></div></div></section>
+      <section id="supplierPayments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="supplierPaymentsTitle">Pagos a suplidores</h2><span id="supplierPaymentsLimit" class="limit-chip"></span></div><dialog class="invoice-wizard payment-dialog" aria-labelledby="supplierPaymentFormTitle"><div class="edit-panel"><header class="edit-head"><h2 id="supplierPaymentFormTitle">Nuevo pago a suplidor</h2></header><form id="supplierPaymentForm" class="form-grid edit-form payment-wizard"></form></div></dialog><div class="supplier-reconcile"><button id="reconcileSupplierPayments" type="button">Reconciliar pagos generales existentes</button></div><div id="supplierPaymentsTable"></div></div></section>
       <section id="purchases" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Compras / Órdenes de compra</h2><span id="purchasesLimit" class="limit-chip"></span></div><form id="purchaseForm" class="form-grid"></form><div id="purchasesTable"></div></div></section>
       <section id="billing" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Facturación</h2><span id="invoicesLimit" class="limit-chip"></span></div><div class="toolbar"><button id="newInvoice" class="primary" type="button">Nueva factura</button><button type="button" data-view="labor">Ganancias de labor</button></div><details id="clientBillingRank" class="card-lite">
           <summary>Ranking anual por cliente</summary>
@@ -279,7 +279,7 @@
           <div data-labor-results></div>
         </div>
       </section>
-      <section id="payments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Cobros</h2><span id="paymentsLimit" class="limit-chip"></span></div><form id="paymentForm" class="form-grid invoice-wizard payment-wizard"></form><div id="paymentsTable"></div></div></section>
+      <section id="payments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Cobros</h2><span id="paymentsLimit" class="limit-chip"></span></div><dialog class="invoice-wizard payment-dialog" aria-labelledby="paymentFormTitle"><div class="edit-panel"><header class="edit-head"><h2 id="paymentFormTitle">Nuevo cobro</h2></header><form id="paymentForm" class="form-grid edit-form payment-wizard"></form></div></dialog><div id="paymentsTable"></div></div></section>
       <section id="cashflow" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Flujo de caja</h2><span id="cashflowLimit" class="limit-chip"></span></div><form id="cashForm" class="form-grid"></form><div id="cashTable"></div></div></section>
       <section id="reports" class="view" hidden aria-hidden="true">
         <div class="card report-center-card report-scroll-only report-dashboard">
@@ -293,11 +293,15 @@
 
             <div class="report-workspace-content">
               <div class="report-center-tools">
-                <label>Buscar reporte<input id="reportSearch" type="search" placeholder="Ej. facturación" autocomplete="off"></label>
-                <label>Categoría<select id="reportCategory"><option value="">Todas</option><option value="financial">Finanzas</option><option value="operations">Operaciones</option><option value="payroll">Nómina</option></select></label>
-                <label>Período<select id="reportPeriod"><option value="all">Todo el historial</option><option value="month">Este mes</option><option value="year">Este año</option><option value="custom">Personalizado</option></select></label>
+                <label>Período<select id="reportPeriod"><option value="all">Todo el historial</option><option value="month" selected>Este mes</option><option value="year">Este año</option><option value="custom">Personalizado</option></select></label>
                 <label>Desde<input id="reportFrom" type="date"></label>
                 <label>Hasta<input id="reportTo" type="date"></label>
+              </div>
+              <div id="reportOverview"></div>
+              <h3 class="report-catalog-title">Informes y exportación</h3>
+              <div class="report-catalog-tools">
+                <label>Buscar reporte<input id="reportSearch" type="search" placeholder="Ej. facturación" autocomplete="off"></label>
+                <label>Categoría<select id="reportCategory"><option value="">Todas</option><option value="financial">Finanzas</option><option value="operations">Operaciones</option><option value="payroll">Nómina</option></select></label>
               </div>
               <div class="report-scroll-box" id="reportCenterList" role="group" aria-label="Reportes disponibles">
                 <button class="report-option selected" type="button" data-report-type="executive" data-report-category="financial" data-report-name="ejecutivo dashboard executive general clientes ventas">Ejecutivo</button>
@@ -360,7 +364,7 @@
   </div>
 
   <script type="module" src="payment-links.js?v=51"></script>
-  <script type="module" src="app.js?v=154-guided-finance"></script>
-  <script src="nexus-v2.js?v=guided-112-grooming" defer></script>
+  <script type="module" src="app.js?v=155-finance-dashboard"></script>
+  <script src="nexus-v2.js?v=finance-113" defer></script>
 </body>
 </html>
