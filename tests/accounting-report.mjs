@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {buildAccountingReport} from '../contador/report.mjs';
+import {buildAccountingReport, newestFirst} from '../contador/report.mjs';
 
 const privateFields = {clientName:'PRIVATE NAME', address:'PRIVATE ADDRESS', notes:'PRIVATE NOTE', signature:'PRIVATE SIGNATURE'};
 const date = '2026-11-18';
@@ -25,7 +25,7 @@ assert.deepEqual(report.totals, {
 });
 assert.equal(report.purchases[0].supplier, 'Suplidor de prueba');
 assert.equal(report.contracts[0].amount, 3625);
-assert.doesNotMatch(JSON.stringify(report), /PRIVATE|clientName|signature|address/);
+assert.doesNotMatch(JSON.stringify(report), /PRIVATE|clientName|signature/);
 assert.throws(() => buildAccountingReport(data, '2026-99'), /mes válido/);
 console.log('Portal contable: importes, meses, caja y privacidad correctos.');
 
@@ -41,4 +41,18 @@ assert.deepEqual(laborReport.invoices.map(row => row.laborRevenue), [6000, 0]);
 assert.equal(laborReport.laborTotal, 6000);
 assert.equal(laborReport.laborSummary.filter(row => row.amount > 0).length, 1);
 assert.equal(laborReport.totals.invoicedBeforeTax, 18000);
-assert.doesNotMatch(JSON.stringify(laborReport), /PRIVATE|clientName|signature|address|directCost|grossProfit/);
+assert.doesNotMatch(JSON.stringify(laborReport), /PRIVATE|clientName|signature|directCost|grossProfit/);
+
+const purchase = {...data.purchases[0], number:'27', concept:'Equipo de refrigeración', reference:'SUP-102',
+  note:'PRIVATE INTERNAL NOTE', items:[{description:'Filtro de 20 pulgadas', qty:2, price:10, ...privateFields}]};
+const month = buildAccountingReport({...data, purchases:[purchase]}, '2026-11');
+assert.deepEqual(month.purchases[0].order.items, [{description:'Filtro de 20 pulgadas', qty:2, price:10}]);
+assert.equal(month.purchases[0].order.reference, 'SUP-102');
+assert.equal(month.purchases[0].order.total, 22.30);
+assert.doesNotMatch(JSON.stringify(month), /PRIVATE/);
+assert.equal(report.purchases[0].order, null);
+assert.deepEqual([
+  {date:'2026-11-02', number:'99'},
+  {date:'2026-11-25', number:'2'},
+  {date:'2026-11-25', number:'10'}
+].sort(newestFirst).map(row => row.number), ['10','2','99']);

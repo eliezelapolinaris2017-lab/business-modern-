@@ -8,7 +8,8 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js';
 import {firebaseConfig} from '../firebase-config.js';
 import {cashDate} from '../cash-ledger.js';
-import {buildAccountingReport, validMonth} from './report.mjs?v=2';
+import {buildAccountingReport, newestFirst, validMonth} from './report.mjs?v=3';
+import {purchaseOrderHtml} from '../purchase-order.js?v=137';
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -115,10 +116,14 @@ handle($('period'), async action => {
   if (action === 'publish' && isOwner()) {
     const owner = user.uid;
     const names = ['invoices', 'payments', 'purchases', 'suppliers', 'supplierPayments', 'contracts', 'cashflow', 'payroll', 'payrollRetentions'];
-    const data = Object.fromEntries(await Promise.all(names.map(async name => {
-      const snapshot = await getDocsFromServer(collection(db, 'users', owner, name));
-      return [name, snapshot.docs.map(row => ({...row.data(), id:row.id}))];
-    })));
+    const [profile, records] = await Promise.all([
+      getDocFromServer(doc(db, 'users', owner)),
+      Promise.all(names.map(async name => {
+        const snapshot = await getDocsFromServer(collection(db, 'users', owner, name));
+        return [name, snapshot.docs.map(row => ({...row.data(), id:row.id}))];
+      }))
+    ]);
+    const data = {...Object.fromEntries(records), company:profile.data()};
     if (auth.currentUser !== user) return;
     const report = buildAccountingReport(data, month);
     if (new TextEncoder().encode(JSON.stringify(report)).length > 650000) {
@@ -158,7 +163,29 @@ function downloadPdf(title, rows) {
   pdf.save(title.toLowerCase().replaceAll(' ', '-') + '.pdf');
 }
 
-function renderTable(container, title, rows, columns, pdfRows) {
+function openPurchaseOrder(order, company) {
+  const preview = window.open('', '_blank');
+  if (!preview) { notice('Permite las ventanas emergentes para abrir la orden de compra.'); return; }
+  preview.opener = null;
+  const page = preview.document;
+  page.title = 'Orden de compra ' + order.number;
+  page.documentElement.lang = 'es';
+  const print = page.createElement('button');
+  print.className = 'print-order';
+  print.textContent = 'Imprimir / Guardar PDF';
+  print.onclick = () => preview.print();
+  const style = page.createElement('style');
+  style.textContent = '@page{size:letter;margin:0.25in}body{margin:1rem;font:16px system-ui}.print-order{margin-bottom:1rem;padding:.55rem .8rem}@media print{.print-order{display:none}body{margin:0}}';
+  page.head.append(style);
+  page.body.append(print);
+  page.body.insertAdjacentHTML('beforeend', purchaseOrderHtml(order, company || {businessName:'Oasis Service Puerto Rico'}));
+}
+
+function displayDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? value.split('-').reverse().join('/') : value;
+}
+
+function renderTable(container, title, rows, columns, documentAction) {
   const section = element('section');
   section.append(element('h2', title));
   if (!rows.length) { section.append(element('p', 'Sin registros en este mes.')); container.append(section); return; }
@@ -167,17 +194,25 @@ function renderTable(container, title, rows, columns, pdfRows) {
   const table = element('table');
   const header = table.createTHead().insertRow();
   for (const [label] of columns) header.append(element('th', label));
-  if (pdfRows) header.append(element('th', 'Documento'));
+  if (documentAction) header.append(element('th', 'Documento'));
   const body = table.createTBody();
-  for (const row of rows) {
+  for (const row of [...rows].sort(newestFirst)) {
     const tr = body.insertRow();
     const fields = columns.map(([label, read]) => [label, read(row) || '—']);
     for (const [, value] of fields) tr.insertCell().textContent = value;
-    if (pdfRows) {
-      const button = element('button', 'Descargar PDF');
-      button.type = 'button';
-      button.onclick = () => downloadPdf(pdfRows + ' ' + row.number, fields);
-      tr.insertCell().append(button);
+    if (documentAction) {
+      const cell = tr.insertCell();
+      const action = typeof documentAction === 'function' ? documentAction(row) : {
+        label:'Descargar PDF', run:() => downloadPdf(documentAction + ' ' + row.number, fields)
+      };
+      if (action) {
+        const button = element('button', action.label);
+        button.type = 'button';
+        button.onclick = action.run;
+        cell.append(button);
+      } else {
+        cell.textContent = 'Orden no disponible';
+      }
     }
   }
   wrapper.append(table);
@@ -207,7 +242,7 @@ function renderReport(report) {
   } else {
     container.append(element('p', 'El resumen de labor estará disponible cuando Oasis actualice este mes.'));
   }
-  const numberDate = [['Número', r => r.number], ['Fecha', r => r.date]];
+  const numberDate = [['Número', r => r.number], ['Fecha', r => displayDate(r.date)]];
   const monetary = [['Subtotal', r => money(r.subtotal)], ['IVU', r => money(r.tax)], ['Total', r => money(r.total)]];
   const status = ['Estado', r => r.status];
   const supplier = ['Suplidor', r => r.supplier];
@@ -218,11 +253,13 @@ function renderReport(report) {
     ['Ganancia de factura', r => r.laborRevenue == null ? '—' : money(r.laborRevenue)]
   ];
   renderTable(container, 'Facturas', report.invoices, [...numberDate, ...invoiceMoney, status], 'Factura');
-  renderTable(container, 'Compras', report.purchases, [...numberDate, supplier, ...monetary, status], 'Compra');
+  renderTable(container, 'Compras', report.purchases, [...numberDate, supplier, ...monetary, status], row => row.order ? {
+    label:'Ver orden de compra', run:() => openPurchaseOrder(row.order, report.purchaseCompany)
+  } : null);
   renderTable(container, 'Pagos a suplidores', report.supplierPayments, [
-    ['Fecha', r => r.date], supplier, ['Método', r => r.method], ['Pagado', r => money(r.amount)]
+    ['Fecha', r => displayDate(r.date)], supplier, ['Método', r => r.method], ['Pagado', r => money(r.amount)]
   ]);
   renderTable(container, 'Contratos', report.contracts, [
-    ...numberDate, ['Inicio', r => r.start], ['Fin', r => r.end], ['Importe', r => money(r.amount)], status
+    ...numberDate, ['Inicio', r => displayDate(r.start)], ['Fin', r => displayDate(r.end)], ['Importe', r => money(r.amount)], status
   ], 'Contrato');
 }

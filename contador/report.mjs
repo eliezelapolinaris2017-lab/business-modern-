@@ -1,6 +1,9 @@
 import {laborCategories, summarizeInvoiceLabor} from '../invoice-labor.js?v=4';
 import {buildCashLedger, cashDate} from '../cash-ledger.js';
 
+export const newestFirst = (a, b) => String(b.date || '').localeCompare(String(a.date || ''))
+  || String(b.number || '').localeCompare(String(a.number || ''), 'es', {numeric:true});
+
 export const validMonth = value => /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 const cents = value => Number.isFinite(Number(value)) ? Math.round(Number(value) * 100) : 0;
 const sum = (rows, field) => rows.reduce((total, row) => total + row[field], 0);
@@ -30,9 +33,19 @@ export function buildAccountingReport(data, month) {
     const netRevenue = row.total == null ? document.subtotal - discount : document.total - document.tax;
     return {...document, discount, netRevenue, laborRevenue:laborByInvoice.get(row) || 0};
   });
-  const purchases = data.purchases.filter(inMonth).filter(active).map(row => ({
-    ...accountingDocument(row), supplier:supplier(row)
-  }));
+  const purchases = data.purchases.filter(inMonth).filter(active).map(row => {
+    const document = accountingDocument(row);
+    const concept = String(row.concept || '');
+    const items = (Array.isArray(row.items) ? row.items : []).map(item => ({
+      description:String(item.description || ''), qty:Number(item.qty) || 0, price:Number(item.price) || 0
+    }));
+    const order = document.number !== '—' ? {
+      number:document.number, date:document.date, dueDate:date(row.dueDate),
+      supplierName:supplier(row), reference:String(row.reference || ''),
+      concept, items, subtotal:document.subtotal / 100, tax:document.tax / 100, total:document.total / 100
+    } : null;
+    return {...document, supplier:supplier(row), order};
+  });
   const contracts = data.contracts.filter(inMonth).map(row => ({
     number:reference(row.number), date:date(row.date), status:status(row.status),
     start:date(row.startDate), end:date(row.endDate), amount:cents(row.total ?? row.amount)
@@ -46,7 +59,13 @@ export function buildAccountingReport(data, month) {
   const monthlyCash = ledger.rows.filter(inMonth);
   const cashIn = monthlyCash.filter(row => row.type === 'Ingreso').reduce((total, row) => total + row.signedCents, 0);
   const cashOut = -monthlyCash.filter(row => row.type === 'Gasto').reduce((total, row) => total + row.signedCents, 0);
-  return {month, laborSummary, laborTotal:labor.total, invoices, purchases, contracts, supplierPayments, totals:{
+  const profile = data.company || {};
+  const purchaseCompany = {
+    businessName:String(profile.businessName || 'Oasis Service Puerto Rico'),
+    address:String(profile.address || ''), phone:String(profile.phone || ''),
+    email:String(profile.email || ''), web:String(profile.web || '')
+  };
+  return {month, purchaseCompany, laborSummary, laborTotal:labor.total, invoices, purchases, contracts, supplierPayments, totals:{
     invoiced:sum(invoices, 'total'), invoicedBeforeTax:sum(invoices, 'netRevenue'),
     collected:data.payments.filter(inMonth).reduce((total, row) => total + cents(row.amount), 0),
     purchased:sum(purchases, 'total'), paidToSuppliers:sum(supplierPayments, 'amount'),
