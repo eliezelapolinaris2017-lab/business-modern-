@@ -1,0 +1,45 @@
+import {buildCashLedger, cashDate} from '../cash-ledger.js';
+
+export const validMonth = value => /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+const cents = value => Number.isFinite(Number(value)) ? Math.round(Number(value) * 100) : 0;
+const sum = (rows, field) => rows.reduce((total, row) => total + row[field], 0);
+const reference = value => /^[\dA-Za-z_-]{1,48}$/.test(String(value ?? '')) ? String(value) : '—';
+const status = value => ['Pagada', 'Parcial', 'Pendiente', 'Vencida', 'Activa', 'Firmado', 'Firmada', 'Vigente'].includes(value) ? value : '—';
+const date = value => cashDate(value);
+const accountingDocument = row => {
+  const total = cents(row.total);
+  const tax = cents(row.ivu ?? row.tax);
+  return {number:reference(row.number), date:date(row.date), status:status(row.status), subtotal:cents(row.subtotal ?? (total - tax) / 100), tax, total};
+};
+
+export function buildAccountingReport(data, month) {
+  if (!validMonth(month)) throw new Error('Selecciona un mes válido.');
+  const inMonth = row => date(row.date).startsWith(month + '-');
+  const active = row => !['Cancelada', 'Cancelado', 'Anulada', 'Anulado', 'Borrador'].includes(row.status);
+  const suppliers = new Map(data.suppliers.map(row => [row.id, row.name]));
+  const supplier = row => String(suppliers.get(row.supplierId) || row.supplierName || 'Suplidor sin identificar').slice(0, 150);
+  const invoices = data.invoices.filter(inMonth).filter(active).map(accountingDocument);
+  const purchases = data.purchases.filter(inMonth).filter(active).map(row => ({
+    ...accountingDocument(row), supplier:supplier(row)
+  }));
+  const contracts = data.contracts.filter(inMonth).map(row => ({
+    number:reference(row.number), date:date(row.date), status:status(row.status),
+    start:date(row.startDate), end:date(row.endDate), amount:cents(row.total ?? row.amount)
+  }));
+  const methods = ['ATH Móvil', 'Stripe', 'PayPal', 'Transferencia', 'Cheque', 'Efectivo', 'Tarjeta'];
+  const supplierPayments = data.supplierPayments.filter(inMonth).map(row => ({
+    supplier:supplier(row), date:date(row.date), amount:cents(row.amount),
+    method:methods.includes(row.method) ? row.method : 'Otro'
+  }));
+  const ledger = buildCashLedger(data, month + '-01');
+  const monthlyCash = ledger.rows.filter(inMonth);
+  const cashIn = monthlyCash.filter(row => row.type === 'Ingreso').reduce((total, row) => total + row.signedCents, 0);
+  const cashOut = -monthlyCash.filter(row => row.type === 'Gasto').reduce((total, row) => total + row.signedCents, 0);
+  return {month, invoices, purchases, contracts, supplierPayments, totals:{
+    invoiced:sum(invoices, 'total'), invoicedBeforeTax:sum(invoices, 'subtotal'),
+    collected:data.payments.filter(inMonth).reduce((total, row) => total + cents(row.amount), 0),
+    purchased:sum(purchases, 'total'), paidToSuppliers:sum(supplierPayments, 'amount'),
+    marginBeforeOtherExpenses:sum(invoices, 'subtotal') - sum(purchases, 'subtotal'),
+    cashIn, cashOut, netCash:cashIn - cashOut
+  }};
+}

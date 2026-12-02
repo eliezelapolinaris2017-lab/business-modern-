@@ -75,6 +75,25 @@ service cloud.firestore {
         );
       allow delete: if admin();
 
+      match /accountingAccess/{accessId} {
+        allow get, delete: if owner(userId) && accessId == 'accountant';
+        allow create, update: if owner(userId) && accessId == 'accountant'
+          && request.resource.data.keys().hasOnly(['email'])
+          && request.resource.data.email is string
+          && request.resource.data.email.size() <= 254;
+      }
+
+      match /accountingMonths/{month} {
+        function isAccountant() {
+          let access = /databases/$(database)/documents/users/$(userId)/accountingAccess/accountant;
+          return signed() && request.auth.token.email_verified == true
+            && request.auth.token.email is string
+            && exists(access) && get(access).data.email == request.auth.token.email.lower();
+        }
+        allow get: if owner(userId) || isAccountant();
+        allow create, update, delete: if owner(userId);
+      }
+
       match /planRequests/{requestId} {
         allow create: if owner(userId)
           && request.resource.data.status == 'pending'
