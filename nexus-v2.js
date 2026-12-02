@@ -29,6 +29,8 @@
   const formFor=view=>view?.querySelector('form.form-grid')||null;
   function setFormOpen(form,open){
     if(!form)return;
+    const dialog=form.closest('.payment-dialog');
+    if(dialog){if(open&&!dialog.open){dialog.showModal();form.querySelector('select')?.focus();}return;}
     form.classList.toggle('v2-form-open',open);
     if(open)setTimeout(()=>form.scrollIntoView({behavior:'smooth',block:'start'}),30);
   }
@@ -41,7 +43,7 @@
   function setupForms(){
     document.querySelectorAll('#appShell .view').forEach(view=>{
       const form=formFor(view);
-      if(form && view.id!=='settings') form.classList.add('v2-collapsible');
+      if(form && !form.closest('.payment-dialog') && view.id!=='settings') form.classList.add('v2-collapsible');
     });
   }
   function setupModules(){
