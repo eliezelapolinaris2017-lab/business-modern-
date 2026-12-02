@@ -2852,10 +2852,19 @@ function bindInventoryReceipts(){
   if(!form)return;
   form.querySelector('[data-stock-receipt-unit]').innerHTML=inventoryUnitFields();
   const status=$('inventoryReceiptStatus');
+  const dialog=$('inventoryReceiptDialog');
+  const errorMessage=$('inventoryReceiptError');
+  const cancel=$('cancelInventoryReceipt');
+  const button=form.querySelector('[type=submit]');
+  cancel.onclick=()=>dialog.close();
+  dialog.oncancel=event=>{if(button.disabled)event.preventDefault();};
+  dialog.onclose=()=>{errorMessage.textContent='';};
   form.onsubmit=async event=>{
     event.preventDefault();
-    const button=form.querySelector('[type=submit]');
-    button.disabled=true;
+    if(button.disabled)return;
+    errorMessage.textContent='';
+    status.textContent='';
+    button.disabled=cancel.disabled=true;
     try{
       const name=form.elements.material.value.trim(),unit=form.querySelector('[data-stock-unit]').value;
       const id=inventoryIdentity(name,unit);
@@ -2867,9 +2876,10 @@ function bindInventoryReceipts(){
         tx.set(receipt,{itemId:id,units,unitCost:cents,reference:form.elements.reference.value.trim(),createdAt:serverTimestamp()});
       });
       form.reset();
+      dialog.close();
       status.textContent='Entrada registrada.';
-    }catch(error){status.textContent='No se registró la entrada: '+error.message;}
-    finally{button.disabled=false;}
+    }catch(error){errorMessage.textContent='No se registró la entrada: '+error.message;}
+    finally{button.disabled=cancel.disabled=false;}
   };
 }
 bindInventoryReceipts();
@@ -3872,7 +3882,7 @@ const portalPublisher=createPortalSyncScheduler({getState:()=>state,getOwner:()=
 function scheduleEnabledPortalSync(){portalPublisher.markAll();}
 async function load(){portalPublisher.reset();portalLoadedCollections.clear();const loadingOwner=uid();unsub.forEach(x=>x());unsub=[];const snap=await getDoc(profRef());if(uid()!==loadingOwner)return;if(!snap.exists())await setDoc(profRef(),defaultProfile());unsub.push(onSnapshot(profRef(),s=>{if(uid()!==loadingOwner)return;state.profile=s.data()||defaultProfile();scheduleEnabledPortalSync();render();employeeCommand.schedule();}));COLS.forEach(c=>unsub.push(onSnapshot(colPath(c),s=>{if(uid()!==loadingOwner)return;const rows=s.docs.map(d=>({id:d.id,...d.data()}));state[c]=HISTORY_MODULES.has(c)?sortedHistory(rows):rows;portalLoadedCollections.add(c);if(portalRequiredCollections.includes(c))portalPublisher.observe(c,state[c]);portalPublisher.flush();$('syncStatus').textContent=T('Sincronizado');render();if(['team','services','clients','assets'].includes(c))employeeCommand.schedule();},e=>{$('syncStatus').textContent=T('Firebase bloqueado');console.error(e);})));}
 let previousAccountId='';
-authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){employeeCommand.reset();stopPurchaseInventory?.();stopPurchaseInventory=null;$('inventoryReceiptList').textContent='';$('inventoryReceiptStatus').textContent='';$('inventoryReceiptForm').reset();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
+authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){employeeCommand.reset();stopPurchaseInventory?.();stopPurchaseInventory=null;$('inventoryReceiptList').textContent='';$('inventoryReceiptStatus').textContent='';$('inventoryReceiptForm').reset();$('inventoryReceiptDialog').close();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
 
 /* V66 — Search Center por módulo
    Añade buscadores propios sin eliminar funciones existentes. */
