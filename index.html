@@ -244,7 +244,20 @@
       <section id="suppliers" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="suppliersTitle">Suplidores</h2><span id="suppliersLimit" class="limit-chip"></span></div><form id="supplierForm" class="form-grid"></form><div id="suppliersTable"></div></div></section>
       <section id="supplierPayments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="supplierPaymentsTitle">Pagos a suplidores</h2><span id="supplierPaymentsLimit" class="limit-chip"></span></div><form id="supplierPaymentForm" class="form-grid"></form><div id="supplierPaymentsTable"></div></div></section>
       <section id="purchases" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Compras / Órdenes de compra</h2><span id="purchasesLimit" class="limit-chip"></span></div><form id="purchaseForm" class="form-grid"></form><div id="purchasesTable"></div></div></section>
-      <section id="billing" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Facturación</h2><span id="invoicesLimit" class="limit-chip"></span></div><div class="toolbar"><button id="newInvoice" class="primary" type="button">Nueva factura</button><button type="button" data-view="labor">Ganancias de labor</button></div><div id="invoiceTable"></div></div></section>
+      <section id="billing" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Facturación</h2><span id="invoicesLimit" class="limit-chip"></span></div><div class="toolbar"><button id="newInvoice" class="primary" type="button">Nueva factura</button><button type="button" data-view="labor">Ganancias de labor</button></div><details id="clientBillingRank" class="card-lite">
+          <summary>Ranking anual por cliente</summary>
+          <div class="toolbar">
+            <label for="clientBillingYear">Año</label>
+            <select id="clientBillingYear"></select>
+            <label for="clientBillingOrder">Ordenar por</label>
+            <select id="clientBillingOrder">
+              <option value="collected">Total cobrado</option>
+              <option value="billed">Total facturado</option>
+            </select>
+          </div>
+          <p class="muted">El total facturado incluye IVU y usa la fecha de la factura. El total cobrado usa la fecha de cada pago registrado.</p>
+          <div id="clientBillingRankRows" class="table-wrap"></div>
+        </details><div id="invoiceTable"></div></div></section>
       <section id="labor" class="view labor-report" hidden aria-hidden="true">
         <div class="labor-head">
           <div><h2>Ganancias de labor</h2><p>Mano de obra por fecha de factura, antes del IVU y después del descuento de cada partida. Incluye facturas pendientes de cobro.</p></div>
@@ -343,7 +356,7 @@
   </div>
 
   <script type="module" src="payment-links.js?v=51"></script>
-  <script type="module" src="app.js?v=150-invoice-profit"></script>
+  <script type="module" src="app.js?v=151-customer-ranking"></script>
   <script src="nexus-v2.js?v=112-grooming" defer></script>
 </body>
 </html>
