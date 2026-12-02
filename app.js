@@ -2296,6 +2296,9 @@ function newInvoiceWizardHtml(inv,items){
     <h3 tabindex="-1">Revisar factura</h3>
     <div id="invoiceWizardReview"></div>
     <details class="wizard-notes"><summary>Notas y términos de pago</summary>
+      <label>Costo directo de la factura (USD, sin IVU)
+        <input id="edit_invoice_directCost" type="number" min="0" step="0.01" placeholder="Opcional">
+      </label>
       <label>Notas<textarea id="edit_invoice_notes" rows="2"></textarea></label>
       <label>Términos y condiciones<textarea id="edit_invoice_terms" rows="2">Pago según acuerdo.</textarea></label>
     </details>
@@ -2425,6 +2428,9 @@ function editInvoiceRecord(id){
     ${creating?'':`<div><label>Pagado</label><div id="edit_invoice_paid" class="invoice-edit-money" data-value="${paid}">${money(paid)}</div></div>
     <div><label>Balance resultante</label><div id="edit_invoice_balance" class="invoice-edit-money">${money(invoiceBalance(inv))}</div></div>
     <div><label>Estado resultante</label><div id="edit_invoice_result_status" class="invoice-edit-money">${invoiceStatus(inv)}</div></div>`}
+    <label>Costo directo de la factura (USD, sin IVU)
+      <input id="edit_invoice_directCost" type="number" min="0" step="0.01" value="${esc(inv.directCost ?? '')}" placeholder="Opcional">
+    </label>
     <div class="wide"><label>Notas</label><textarea id="edit_invoice_notes" rows="3">${esc(inv.notes||'')}</textarea></div>
     <div class="wide"><label>Términos y condiciones</label><textarea id="edit_invoice_terms" rows="3">${esc(inv.terms||inv.conditions||'Pago según acuerdo.')}</textarea></div>`;
   document.querySelectorAll('[data-invoice-edit-line]').forEach((row,index)=>{row.dataset.originalItem=JSON.stringify(items[index]);});
@@ -2451,8 +2457,14 @@ function editInvoiceRecord(id){
       const clientChanged=creating||selectedClientId!==originalClientId;
       const selectedName=String(client.name||'').trim();
       if(clientChanged && (!client.id||!selectedName))throw new Error('Selecciona un cliente válido.');
+      const costInput=$('edit_invoice_directCost');
+      const directCost=costInput.value===''?null:costInput.valueAsNumber;
+      if(directCost!==null && (!costInput.validity.valid || !Number.isSafeInteger(Math.round(directCost*100)))){
+        throw new Error('Indica un costo directo válido, con hasta dos decimales.');
+      }
       const payload={
         date,dueDate,
+        ...(directCost!==(inv.directCost??null)?{directCost}:{}),
         ...(clientChanged ? {clientId:client.id,clientName:selectedName} : {}),
         ...(!clientChanged && !String(inv.clientName||'').trim() && selectedName ? {clientName:selectedName} : {}),
         ...(creating || (title && title!==originalTitle) ? {serviceTitle:title} : {}),

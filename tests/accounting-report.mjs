@@ -28,3 +28,14 @@ assert.equal(report.contracts[0].amount, 3625);
 assert.doesNotMatch(JSON.stringify(report), /PRIVATE|clientName|signature|address/);
 assert.throws(() => buildAccountingReport(data, '2026-99'), /mes válido/);
 console.log('Portal contable: importes, meses, caja y privacidad correctos.');
+
+const discountedInvoice = {...data.invoices[0], total:101.50, discount:10, directCost:55};
+const profits = buildAccountingReport({...data, invoices:[
+  discountedInvoice,
+  {...discountedInvoice, directCost:null},
+  {...discountedInvoice, directCost:0},
+  {...discountedInvoice, directCost:95}
+]}, '2026-11');
+assert.deepEqual(profits.invoices.map(row => row.grossProfit), [3500, null, 9000, -500]);
+assert.equal(profits.totals.invoicedBeforeTax, 36000);
+assert.doesNotMatch(JSON.stringify(profits), /PRIVATE|clientName|signature|address/);

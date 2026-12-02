@@ -21,6 +21,7 @@ const vm = require('node:vm');
     edit_invoice_taxPercent: { value: '11.5' },
     edit_invoice_serviceTitle: { value: '' },
     edit_invoice_notes: { value: '' },
+    edit_invoice_directCost: { value: '50.25', valueAsNumber: 50.25, validity: { valid: true } },
     edit_invoice_terms: { value: '' },
     newInvoice: { focus() {} }
   };
@@ -87,6 +88,7 @@ const vm = require('node:vm');
   assert.equal(invoice.items[0].laborCategory, 'installation');
   assert.equal(invoice.items[1].laborCategory, '');
   assert.equal(invoice.total, 136.59);
+  assert.equal(invoice.directCost, 50.25);
   assert.equal(invoice.status, 'Pendiente');
   assert.equal(invoice.serviceTitle, 'Instalación');
   assert.equal(summarizeInvoiceLabor([invoice], '2026-11').total, 10000);
