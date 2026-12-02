@@ -215,7 +215,7 @@ function renderReport(report) {
     ['Facturado sin IVU', r => money(r.netRevenue ?? r.total - r.tax)],
     ['IVU', r => money(r.tax)],
     ['Total', r => money(r.total)],
-    ['Labor facturada', r => r.laborRevenue == null ? '—' : money(r.laborRevenue)]
+    ['Ganancia de factura', r => r.laborRevenue == null ? '—' : money(r.laborRevenue)]
   ];
   renderTable(container, 'Facturas', report.invoices, [...numberDate, ...invoiceMoney, status], 'Factura');
   renderTable(container, 'Compras', report.purchases, [...numberDate, supplier, ...monetary, status], 'Compra');
