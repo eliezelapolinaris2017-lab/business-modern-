@@ -2833,6 +2833,58 @@ async function cancelInvoiceInventory(id){
 
 let stopPurchaseInventory;
 let currentInventoryRows=[];
+let inventoryCatalog=new Map();
+let inventoryReceipts=null;
+let inventoryHistoryError='';
+const inventoryDateFormat=new Intl.DateTimeFormat('es-PR',{
+  dateStyle:'short',timeStyle:'short',timeZone:'America/Puerto_Rico'
+});
+const inventoryQuantityFormat=new Intl.NumberFormat('es-PR',{maximumFractionDigits:3});
+
+function inventoryMovements(receipts,invoices,catalog){
+  const movements=[];
+  function add(itemId,source,type,units,timestamp,reference){
+    const item=catalog.get(itemId);
+    const millis=timestamp?.toMillis?.();
+    movements.push({
+      name:source.name||item?.name||'Material sin nombre',
+      unit:source.unit||item?.unit||'',
+      type,units,reference,
+      millis:Number.isFinite(millis)?millis:null
+    });
+  }
+  for(const receipt of receipts){
+    const type=receipt.type==='cost-adjustment'?'Ajuste de costo':
+      receipt.type==='adjustment-out'?'Salida manual':'Entrada por compra';
+    add(receipt.itemId,receipt,type,receipt.units,receipt.createdAt,receipt.reference);
+  }
+  for(const invoice of invoices){
+    const usage=invoice.inventoryUsage||[];
+    const reference=invoice.number?'Factura '+invoice.number:'Factura';
+    for(const line of usage){
+      if(line.received>0)add(line.id,line,'Entrada por compra',line.received,invoice.createdAt,reference);
+      if(line.used>0)add(line.id,line,'Salida por factura',line.used,invoice.createdAt,reference);
+    }
+    for(const line of invoice.inventoryReturns||[]){
+      if(line.units>0)add(line.id,usage.find(item=>item.id===line.id)||line,'Entrada por devolución',
+        line.units,invoice.voidedAt,reference);
+    }
+  }
+  return movements.sort((a,b)=>(b.millis??-Infinity)-(a.millis??-Infinity));
+}
+
+function renderInventoryMovements(){
+  const container=$('inventoryMovementList');
+  if(inventoryHistoryError){container.textContent=inventoryHistoryError;return;}
+  if(!inventoryReceipts){container.textContent='Cargando movimientos…';return;}
+  const movements=inventoryMovements(inventoryReceipts,state.invoices,inventoryCatalog);
+  container.innerHTML=table(['Fecha y hora','Material','Movimiento','Cantidad','Referencia'],
+    movements.map(row=>`<tr>
+      <td>${esc(row.millis===null?'Sin fecha registrada':inventoryDateFormat.format(row.millis))}</td>
+      <td>${esc(row.name)}</td><td>${esc(row.type)}</td>
+      <td>${row.type==='Ajuste de costo'?'—':esc(inventoryQuantityFormat.format(row.units/1000)+' '+row.unit)}</td>
+      <td>${esc(row.reference||'—')}</td></tr>`));
+}
 function refreshInventoryMaterialPicker(){
   const results=$('inventoryMaterialResults');
   const normalize=value=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
@@ -2854,18 +2906,37 @@ function syncPurchaseInventory(){
     stopPurchaseInventory?.();
     stopPurchaseInventory=null;
     currentInventoryRows=[];
+    inventoryCatalog.clear();
+    inventoryReceipts=null;
+    inventoryHistoryError='';
+    $('inventoryMovementList').replaceChildren();
     list.textContent='';
     return;
   }
+  renderInventoryMovements();
   if(stopPurchaseInventory)return;
+  const owner=uid();
   refreshInventoryMaterialPicker();
   list.textContent='Cargando existencias…';
-  stopPurchaseInventory=onSnapshot(colPath('inventory'),snapshot=>{
+  const stopStock=onSnapshot(colPath('inventory'),snapshot=>{
+    if(uid()!==owner)return;
+    inventoryCatalog=new Map(snapshot.docs.map(row=>[row.id,row.data()]));
+    renderInventoryMovements();
     const stock=currentInventoryRows=stockRows(snapshot);
     refreshInventoryMaterialPicker();
     list.innerHTML=stock.length?table(['Material','Disponibles','Costo promedio','Acciones'],stock.map(row=>
       `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td><td><button type="button" data-stock-action="receive" data-stock-id="${esc(row.id)}">Registrar compra</button> <button type="button" data-stock-action="remove" data-stock-id="${esc(row.id)}">Registrar salida</button> <button type="button" data-stock-action="revalue" data-stock-id="${esc(row.id)}">Editar costo</button> <button type="button" data-stock-action="rename" data-stock-id="${esc(row.id)}">Editar nombre</button> <button type="button" data-stock-action="archive" data-stock-id="${esc(row.id)}">Archivar</button></td></tr>`)):'Todavía no hay materiales registrados.';
-  },error=>{list.textContent='Inventario no disponible: '+error.message;});
+  },error=>{if(uid()===owner)list.textContent='Inventario no disponible: '+error.message;});
+  const stopReceipts=onSnapshot(colPath('inventoryReceipts'),snapshot=>{
+    if(uid()!==owner)return;
+    inventoryReceipts=snapshot.docs.map(row=>row.data({serverTimestamps:'estimate'}));
+    renderInventoryMovements();
+  },error=>{
+    if(uid()!==owner)return;
+    inventoryHistoryError='No se pudo cargar el historial: '+error.message;
+    renderInventoryMovements();
+  });
+  stopPurchaseInventory=()=>{stopStock();stopReceipts();};
 }
 
 function bindInventoryReceipts(){
@@ -3010,7 +3081,7 @@ function bindInventoryReceipts(){
         const movement=revaluing?{stock:{...current,value:Math.round(current.units*cents/1000)}}:
           removing?consumeStock(current,units):{stock:receiveStock(current,units,cents)};
         tx.set(ref,{...movement.stock,updatedAt:serverTimestamp()},{merge:true});
-        tx.set(receipt,{itemId:id,units,reference,createdAt:serverTimestamp(),
+        tx.set(receipt,{itemId:id,name:current.name,unit:current.unit,units,reference,createdAt:serverTimestamp(),
           ...(revaluing?{type:'cost-adjustment',unitCost:cents,previousValue:current.value,newValue:movement.stock.value}:
             removing?{type:'adjustment-out',cost:movement.cost}:{unitCost:cents})});
       });
@@ -4021,7 +4092,7 @@ const portalPublisher=createPortalSyncScheduler({getState:()=>state,getOwner:()=
 function scheduleEnabledPortalSync(){portalPublisher.markAll();}
 async function load(){portalPublisher.reset();portalLoadedCollections.clear();const loadingOwner=uid();unsub.forEach(x=>x());unsub=[];const snap=await getDoc(profRef());if(uid()!==loadingOwner)return;if(!snap.exists())await setDoc(profRef(),defaultProfile());unsub.push(onSnapshot(profRef(),s=>{if(uid()!==loadingOwner)return;state.profile=s.data()||defaultProfile();scheduleEnabledPortalSync();render();employeeCommand.schedule();}));COLS.forEach(c=>unsub.push(onSnapshot(colPath(c),s=>{if(uid()!==loadingOwner)return;const rows=s.docs.map(d=>({id:d.id,...d.data()}));state[c]=HISTORY_MODULES.has(c)?sortedHistory(rows):rows;portalLoadedCollections.add(c);if(portalRequiredCollections.includes(c))portalPublisher.observe(c,state[c]);portalPublisher.flush();$('syncStatus').textContent=T('Sincronizado');render();if(['team','services','clients','assets'].includes(c))employeeCommand.schedule();},e=>{$('syncStatus').textContent=T('Firebase bloqueado');console.error(e);})));}
 let previousAccountId='';
-authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){employeeCommand.reset();stopPurchaseInventory?.();stopPurchaseInventory=null;$('inventoryReceiptList').textContent='';$('inventoryReceiptStatus').textContent='';$('inventoryReceiptForm').reset();$('inventoryReceiptDialog').close();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
+authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){employeeCommand.reset();stopPurchaseInventory?.();stopPurchaseInventory=null;currentInventoryRows=[];inventoryCatalog.clear();inventoryReceipts=null;inventoryHistoryError='';$('inventoryMovementList').replaceChildren();$('inventoryReceiptList').textContent='';$('inventoryReceiptStatus').textContent='';$('inventoryReceiptForm').reset();$('inventoryReceiptDialog').close();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
 
 /* V66 — Search Center por módulo
    Añade buscadores propios sin eliminar funciones existentes. */
