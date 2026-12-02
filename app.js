@@ -2843,7 +2843,7 @@ function syncPurchaseInventory(){
   stopPurchaseInventory=onSnapshot(colPath('inventory'),snapshot=>{
     const stock=stockRows(snapshot);
     list.innerHTML=stock.length?table(['Material','Disponibles','Costo promedio'],stock.map(row=>
-      `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td></tr>`).join('')):'Todavía no hay materiales registrados.';
+      `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td></tr>`)):'Todavía no hay materiales registrados.';
   },error=>{list.textContent='Inventario no disponible: '+error.message;});
 }
 
