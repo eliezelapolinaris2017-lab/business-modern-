@@ -204,7 +204,14 @@ function renderReport(report) {
   const monetary = [['Subtotal', r => money(r.subtotal)], ['IVU', r => money(r.tax)], ['Total', r => money(r.total)]];
   const status = ['Estado', r => r.status];
   const supplier = ['Suplidor', r => r.supplier];
-  renderTable(container, 'Facturas', report.invoices, [...numberDate, ...monetary, status], 'Factura');
+  const invoiceMoney = [
+    ['Facturado sin IVU', r => money(r.netRevenue ?? r.total - r.tax)],
+    ['IVU', r => money(r.tax)],
+    ['Total', r => money(r.total)],
+    ['Costo directo', r => r.directCost == null ? 'Sin costo registrado' : money(r.directCost)],
+    ['Ganancia bruta', r => r.grossProfit == null ? 'Pendiente de costo' : money(r.grossProfit)]
+  ];
+  renderTable(container, 'Facturas', report.invoices, [...numberDate, ...invoiceMoney, status], 'Factura');
   renderTable(container, 'Compras', report.purchases, [...numberDate, supplier, ...monetary, status], 'Compra');
   renderTable(container, 'Pagos a suplidores', report.supplierPayments, [
     ['Fecha', r => r.date], supplier, ['Método', r => r.method], ['Pagado', r => money(r.amount)]
