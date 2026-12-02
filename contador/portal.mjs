@@ -11,13 +11,16 @@ import {cashDate} from '../cash-ledger.js';
 import {buildAccountingReport, newestFirst, validMonth} from './report.mjs?v=4';
 import {purchaseOrderHtml} from '../purchase-order.js?v=137';
 
-const app = initializeApp(firebaseConfig);
+const params = new URLSearchParams(location.search);
+const ownerFromUrl = params.get('empresa') || '';
+const accountantView = params.has('empresa') || location.pathname.endsWith('/acceso.html');
+const app = accountantView ? initializeApp(firebaseConfig, 'accountant-portal') : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 const $ = id => document.getElementById(id);
-const ownerFromUrl = new URLSearchParams(location.search).get('empresa') || '';
-const ownerId = () => ownerFromUrl || auth.currentUser?.uid;
-const isOwner = () => Boolean(auth.currentUser && auth.currentUser.uid === ownerId());
+const ownerId = () => accountantView ? ownerFromUrl : auth.currentUser?.uid;
+const isOwner = () => !accountantView && Boolean(auth.currentUser);
+const validOwnerId = id => /^[A-Za-z0-9_-]{1,128}$/.test(id || '');
 const accessRef = () => doc(db, 'users', ownerId(), 'accountingAccess', 'accountant');
 const monthRef = month => doc(db, 'users', ownerId(), 'accountingMonths', month);
 const notice = message => { $('notice').textContent = message; };
@@ -52,6 +55,7 @@ handle($('login'), async action => {
     return;
   }
   if (!password) throw new Error('Escribe tu contraseña.');
+  if (accountantView && !validOwnerId(ownerFromUrl)) throw new Error('Abre el enlace privado que te compartió Oasis.');
   if (action === 'create') {
     if (!ownerFromUrl) throw new Error('Abre el enlace privado que te compartió Oasis.');
     const {user} = await createUserWithEmailAndPassword(auth, email, password);
@@ -73,13 +77,21 @@ $('signout').onclick = () => signOut(auth).catch(error => notice(errorMessage(er
 onAuthStateChanged(auth, async user => {
   $('login').hidden = Boolean(user);
   $('signout').hidden = !user;
-  $('access').hidden = $('period').hidden = $('publish').hidden = true;
+  for (const id of ['access', 'period', 'publish']) if ($(id)) $(id).hidden = true;
   $('report').replaceChildren();
+  if (accountantView && !validOwnerId(ownerFromUrl)) {
+    $('login').hidden = true;
+    notice('Abre el enlace privado que te compartió Oasis.');
+    return;
+  }
   if (!user) { notice('Entra con tu correo y contraseña.'); return; }
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(ownerId())) { notice('El enlace del portal es inválido.'); return; }
+  if (accountantView && user.uid === ownerFromUrl) {
+    notice('Sal de esta sesión y entra con el correo autorizado del contador.');
+    return;
+  }
   if (isOwner()) {
     $('access').hidden = $('publish').hidden = false;
-    const link = new URL(location.pathname, location.origin);
+    const link = new URL('./acceso.html', import.meta.url);
     link.searchParams.set('empresa', user.uid);
     $('share').value = link.href;
     try {
@@ -95,7 +107,7 @@ onAuthStateChanged(auth, async user => {
   notice(isOwner() ? 'Autoriza el correo del contador y publica los meses que quieras compartir.' : 'Selecciona un mes para consultar.');
 });
 
-handle($('access'), async action => {
+if ($('access')) handle($('access'), async action => {
   if (!isOwner()) return;
   if (action === 'revoke') {
     await deleteDoc(accessRef());
@@ -109,6 +121,7 @@ handle($('access'), async action => {
 
 handle($('period'), async action => {
   const month = $('month').value;
+  if (!auth.currentUser || (accountantView && (!auth.currentUser.emailVerified || auth.currentUser.uid === ownerFromUrl))) return;
   if (!validMonth(month)) throw new Error('Selecciona un mes válido.');
   $('report').replaceChildren();
   const user = auth.currentUser;
