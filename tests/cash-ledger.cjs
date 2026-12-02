@@ -46,3 +46,18 @@ const removed = ctx.buildCashLedger({
 }, '2026-11-11');
 assert.equal(ctx.cashLedgerSummary(removed.rows,'2026-11-01','2026-11-30','2026-11-11').income,125);
 assert.equal(removed.issues.length,4);
+
+const receipt={id:'stripe',date:'2026-11-10',amount:2035.78,invoiceNumber:'INV-EXAMPLE'};
+const historical={id:'historical',date:receipt.date,type:'Ingreso',concept:'Cobro INV-EXAMPLE',amount:receipt.amount};
+const manual={...historical,id:'manual',origin:'manual'};
+const mirror=ctx.paymentCashMirror(receipt,[receipt],[historical,manual]);
+assert.equal(mirror.id,historical.id);
+assert.equal(ctx.paymentCashMirror(receipt,[receipt,{...receipt,id:'another'}],[historical]),null);
+assert.equal(ctx.paymentCashMirror(receipt,[receipt],[historical,{...historical,id:'another'}]),null);
+const edited={...receipt,amount:2034.78,date:'2026-11-11'};
+const preserved={...mirror,sourceModule:'payments',sourceId:receipt.id};
+const repaired=ctx.buildCashLedger({payments:[edited],cashflow:[preserved,manual]},'2026-11-11');
+assert.equal(repaired.rows.length,2);
+assert.equal(repaired.rows.find(row=>row.sourceId===receipt.id).amount,2034.78);
+assert.equal(repaired.rows.find(row=>row.sourceId===receipt.id).date,'2026-11-11');
+assert.equal(repaired.rows.find(row=>row.id==='manual').amount,2035.78);
