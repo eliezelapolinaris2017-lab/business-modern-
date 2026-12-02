@@ -243,7 +243,18 @@
       <section id="payroll" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="payrollTitle">Nómina / Pagos equipo</h2><span id="payrollLimit" class="limit-chip"></span></div><form id="payrollForm" class="form-grid" data-guided-form></form><div id="payrollTable"></div><div id="retentionsTable" class="retention-center"></div></div></section>
       <section id="suppliers" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="suppliersTitle">Suplidores</h2><span id="suppliersLimit" class="limit-chip"></span></div><form id="supplierForm" class="form-grid" data-guided-form></form><div id="suppliersTable"></div></div></section>
       <section id="supplierPayments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2 id="supplierPaymentsTitle">Pagos a suplidores</h2><span id="supplierPaymentsLimit" class="limit-chip"></span></div><dialog class="invoice-wizard payment-dialog" aria-labelledby="supplierPaymentFormTitle"><div class="edit-panel"><header class="edit-head"><h2 id="supplierPaymentFormTitle">Nuevo pago a suplidor</h2></header><form id="supplierPaymentForm" class="form-grid edit-form payment-wizard"></form></div></dialog><div class="supplier-reconcile"><button id="reconcileSupplierPayments" type="button">Reconciliar pagos generales existentes</button></div><div id="supplierPaymentsTable"></div></div></section>
-      <section id="purchases" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Compras / Órdenes de compra</h2><span id="purchasesLimit" class="limit-chip"></span></div><form id="purchaseForm" class="form-grid" data-guided-form></form><div id="purchasesTable"></div></div></section>
+      <section id="purchases" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Compras / Órdenes de compra</h2><span id="purchasesLimit" class="limit-chip"></span></div><form id="purchaseForm" class="form-grid" data-guided-form></form><div id="purchasesTable"></div></div>
+      <div class="card"><div class="section-head"><h2>Inventario de materiales</h2><button id="inventoryRefresh" type="button">Ver existencias</button></div>
+        <form id="inventoryReceiptForm" class="form-grid">
+          <label>Material<input name="material" required maxlength="100"></label>
+          <div data-stock-receipt-unit></div>
+          <label>Cantidad recibida<input name="quantity" type="number" required min="0.001" step="0.001"></label>
+          <label>Costo por unidad<input name="cost" type="number" required min="0" step="0.01"></label>
+          <label>Referencia de compra<input name="reference"></label>
+          <button type="submit">Registrar entrada</button>
+        </form>
+        <div id="inventoryReceiptList" aria-live="polite"></div>
+      </div></section>
       <section id="billing" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Facturación</h2><span id="invoicesLimit" class="limit-chip"></span></div><div class="toolbar"><button id="newInvoice" class="primary" type="button">Nueva factura</button><button type="button" data-view="labor">Ganancias de labor</button></div><details id="clientBillingRank" class="card-lite">
           <summary>Ranking anual por cliente</summary>
           <div class="toolbar">
@@ -333,7 +344,7 @@
   </div>
 
   <script type="module" src="payment-links.js?v=51"></script>
-  <script type="module" src="app.js?v=157-report-export"></script>
+  <script type="module" src="app.js?v=158-inventario"></script>
   <script src="nexus-v2.js?v=guided-modules-114" defer></script>
 </body>
 </html>
