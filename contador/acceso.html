@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Portal del contador | Oasis</title>
+<link rel="stylesheet" href="./portal.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script type="module" src="./portal.mjs?v=6"></script>
+</head>
+<body>
+<header><div><span>Oasis Service Puerto Rico</span><h1>Portal del contador</h1></div><button id="signout" hidden>Salir</button></header>
+<main>
+<p id="notice" role="status" aria-live="polite">Conectando…</p>
+<form id="login" hidden>
+<label>Correo electrónico <input id="email" type="email" autocomplete="username" required></label>
+<label>Contraseña <input id="password" type="password" autocomplete="current-password"></label>
+<button type="submit" value="login">Entrar</button>
+<button type="submit" value="create" class="secondary">Crear cuenta</button>
+<button type="submit" value="reset" class="secondary">Restablecer contraseña</button>
+</form>
+<form id="period" hidden>
+<label>Mes contable <input id="month" type="month" required></label>
+<button type="submit" value="view">Ver mes</button>
+</form>
+<div id="report"></div>
+</main>
+</body>
+</html>
