@@ -343,7 +343,7 @@ function obligationSummary(){
 }
 function financialHubSummary(){
   const f=financialSummary(), o=obligationSummary();
-  const receivableToday=state.invoices.filter(inv=>invoiceBalance(inv)>0 && String(inv.dueDate||'')<=today()).reduce((a,inv)=>a+invoiceBalance(inv),0);
+  const receivableToday=state.invoices.filter(inv=>invoiceStatus(inv)!=='Cancelada' && invoiceBalance(inv)>0 && String(inv.dueDate||'')<=today()).reduce((a,inv)=>a+invoiceBalance(inv),0);
   const projectedIncome=f.receivable;
   const projectedOut=o.total;
   const projectedNet=f.net + projectedIncome - projectedOut;
@@ -1287,7 +1287,7 @@ function renderModernHome(){
   const greeting=hour<12?'Buenos días':hour<18?'Buenas tardes':'Buenas noches';
   const p=profile();
   const q=quoteSummary();
-  const receivable=state.invoices.reduce((sum,inv)=>sum+invoiceBalance(inv),0);
+  const receivable=state.invoices.filter(inv=>invoiceStatus(inv)!=='Cancelada').reduce((sum,inv)=>sum+invoiceBalance(inv),0);
   const servicesToday=state.services.filter(s=>String(s.date||'')===today()).length;
   const clientCount=state.clients.length;
 
