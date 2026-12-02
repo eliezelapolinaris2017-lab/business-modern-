@@ -140,7 +140,7 @@ const PLANS = {
   enterprise:{name:'Enterprise',price:'Custom',badge:'Corporativo',limits:{clients:Infinity,services:Infinity,quotes:Infinity,followups:Infinity,team:Infinity,assets:Infinity,suppliers:Infinity,supplierPayments:Infinity,payroll:Infinity,purchases:Infinity,invoices:Infinity,payments:Infinity,cashflow:Infinity},modules:['dashboard','clients','directory','contracts','services','quotes','followups','team','payroll','assets','suppliers','supplierPayments','purchases','billing','payments','cashflow','reports','plans','settings'],features:['Ilimitado','Dominio personalizado','Roles futuros','Soporte corporativo']}
 };
 
-const TITLES = {dashboard:'Home',clients:'Clientes',directory:'Directorio',contracts:'Contratos de servicios',services:'Servicios',quotes:'Cotizaciones Pro',followups:'Seguimiento',team:'Equipo',payroll:'Nómina',assets:'Activos',suppliers:'Suplidores',supplierPayments:'Pagos suplidores',purchases:'Compras',billing:'Facturación',labor:'Ganancias de labor',payments:'Cobros',cashflow:'Flujo de caja',reports:'Reportes',plans:'Planes',settings:'Configuración'};
+const TITLES = {dashboard:'Home',clients:'Clientes',directory:'Directorio',contracts:'Contratos de servicios',services:'Servicios',quotes:'Cotizaciones Pro',followups:'Seguimiento',team:'Equipo',payroll:'Nómina',assets:'Activos',suppliers:'Suplidores',supplierPayments:'Pagos suplidores',purchases:'Compras',inventory:'Inventario',billing:'Facturación',labor:'Ganancias de labor',payments:'Cobros',cashflow:'Flujo de caja',reports:'Reportes',plans:'Planes',settings:'Configuración'};
 let mode = 'login', unsub = [];
 let state = {profile:null,clients:[],services:[],quotes:[],followups:[],contracts:[],team:[],assets:[],suppliers:[],supplierPayments:[],payroll:[],payrollRetentions:[],purchases:[],invoices:[],payments:[],cashflow:[],planRequests:[],previewHtml:'',activeView:'dashboard',editingServiceId:null,editingQuoteId:null,editingContractId:null,billingFilter:'all',billingSearch:'',directorySearch:'',directoryFavoritesOnly:false};
 const employeeCommand=createEmployeeCommand({db,uid,state,profile,clientBy,assetBy,serviceTitle,workOrderNumber,esc,dialog:serviceDialog});
@@ -162,7 +162,7 @@ function docPath(c,id){return doc(db,'users',uid(),c,id);}
 function profRef(){return doc(db,'users',uid());}
 function limit(c){if(isGrooming()&&c==='assets'&&currentPlanId()==='free')return 10;return plan().limits[c] ?? Infinity;}
 function unlimited(v){return v === Infinity;}
-function lockedModule(v){if(isGrooming()&&v==='assets')return false;return !plan().modules.includes(v==='labor'?'billing':v);}
+function lockedModule(v){if(isGrooming()&&v==='assets')return false;return !plan().modules.includes(v==='labor'?'billing':v==='inventory'?'purchases':v);}
 function canCreate(c){const l=limit(c); return unlimited(l) || (state[c]||[]).length < l;}
 function sum(a,k){return (a||[]).reduce((t,x)=>t+Number(x[k]||0),0);}
 function teamBy(id){return state.team.find(x=>x.id===id)||{};}
@@ -716,7 +716,7 @@ async function requestPlanChange(planId){
   alert(paymentUrl?'Solicitud registrada. Se abrió el enlace de pago. El plan se activa después de confirmarse el pago.':'Solicitud registrada. El dueño activará el plan después de confirmar el pago.');
 }
 function setVisuals(){const p=profile(), ind=industry(); if(p.plan!==currentPlanId()) p.plan=currentPlanId(); document.documentElement.style.setProperty('--brand',p.primaryColor||ind.color);document.documentElement.style.setProperty('--brand2',p.secondaryColor||'#0f172a');$('sideLogo').innerHTML=imgOrText(p.logoDashboard,ind.logo);$('dashboardLogo').innerHTML=imgOrText(p.logoDashboard,ind.logo);$('sideLogo').classList.toggle('has-logo',!!p.logoDashboard);$('dashboardLogo').classList.toggle('has-logo',!!p.logoDashboard);const authLogoEl=$('authLogo'); if(authLogoEl){authLogoEl.innerHTML='<img src="assets/logo.png" alt="Nexus Business PR">';}$('sideName').textContent=p.businessName||'Nexus Business';$('sideIndustry').textContent=ind.name;$('dashboardTitle').textContent=p.businessName||ind.name;$('dashboardText').textContent=p.slogan||'';$('faviconLink').href=p.favicon||$('faviconLink').href;$('planBadge').textContent=isTopPlan()?'👑 Plan Enterprise Activo':plan().name;$('sidePlan').innerHTML=isTopPlan()?'👑 Enterprise Activo':plan().name;$('sideQuota').textContent=isTopPlan()?'Funciones y registros ilimitados':`${state.clients.length}/${unlimited(limit('clients'))?'∞':limit('clients')} ${T('clientes')}`;const upgrade=$('sideUpgrade');if(upgrade){upgrade.hidden=isTopPlan();upgrade.disabled=isTopPlan();upgrade.setAttribute('aria-hidden',isTopPlan()?'true':'false');}}
-function nav(){const ind=industry();$('sideNav').innerHTML=ind.nav.filter(v=>v!=='services').flatMap(v=>v==='billing'?[v,'labor']:[v]).map(v=>`<button type="button" data-view="${v}" class="${state.activeView===v?'active':''} ${lockedModule(v)?'locked':''}">${T(industryTitle(v))}<span>${lockedModule(v)?'🔒':''}</span></button>`).join('');document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{if(b.dataset.view==='reports')$('reportWorkspace').open=true;show(b.dataset.view);});}
+function nav(){const ind=industry();$('sideNav').innerHTML=ind.nav.filter(v=>v!=='services').flatMap(v=>v==='billing'?[v,'labor']:v==='purchases'?[v,'inventory']:[v]).map(v=>`<button type="button" data-view="${v}" class="${state.activeView===v?'active':''} ${lockedModule(v)?'locked':''}">${T(industryTitle(v))}<span>${lockedModule(v)?'🔒':''}</span></button>`).join('');document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{if(b.dataset.view==='reports')$('reportWorkspace').open=true;show(b.dataset.view);});}
 function input(label,id,type='text',val='',cls='',step=''){const extra=type==='number'?(step?` step="${step}" min="0"`:' step="0.01" min="0"'):'';return `<div class="${cls}"><label>${esc(label)}</label><input id="${id}" type="${type}" value="${esc(val)}" placeholder="${esc(label)}"${extra}></div>`;}
 function select(label,id,opts,val='',cls=''){return `<div class="${cls}"><label>${esc(label)}</label><select id="${id}">${opts.map(o=>`<option value="${esc(o.value)}" ${String(o.value)===String(val)?'selected':''}>${esc(o.label)}</option>`).join('')}</select></div>`;}
 
@@ -2340,7 +2340,7 @@ const __v90Tables=tables;
 tables=function(){__v90Tables();renderContractsTable();};
 
 function render(){if(activeGuidedForm)return;return viewMemory.preserve(()=>renderContent());}
-function renderContent(){if(state.activeView==='reports'&&$('reportWorkspace').open)renderReportOverview();if(state.activeView==='labor')renderInvoiceLabor($('labor'),state.invoices,laborToday(),money,esc,invoiceStatus,previewInvoice);document.body.dataset.industry=profile().industry;setVisuals();nav();forms();enhancePurchaseForm();bindSearchableClientFields();bindContractForm();bindServiceItems();bindQuoteItems();bindServiceProductivity();if(isTransport()){['sOrigin','sDestination','sRouteMiles','sRouteRate','sRouteBase'].forEach(id=>$(id)&&($(id).oninput=updateTransportTotal));updateTransportTotal();}kpis();renderHomePolish();tables();renderModernHome();bindDirectoryControls();plans();renderWelcomeCenter();enforceModuleView();$('pageTitle').textContent=state.activeView==='dashboard'?'Inicio':T(industryTitle(state.activeView));$('pageSubtitle').textContent=state.activeView==='dashboard'?'Resumen simple de tu negocio':' ';applyLanguage();}
+function renderContent(){if(state.activeView==='reports'&&$('reportWorkspace').open)renderReportOverview();if(state.activeView==='labor')renderInvoiceLabor($('labor'),state.invoices,laborToday(),money,esc,invoiceStatus,previewInvoice);document.body.dataset.industry=profile().industry;setVisuals();nav();forms();enhancePurchaseForm();bindSearchableClientFields();bindContractForm();bindServiceItems();bindQuoteItems();bindServiceProductivity();if(isTransport()){['sOrigin','sDestination','sRouteMiles','sRouteRate','sRouteBase'].forEach(id=>$(id)&&($(id).oninput=updateTransportTotal));updateTransportTotal();}kpis();renderHomePolish();tables();renderModernHome();bindDirectoryControls();plans();renderWelcomeCenter();enforceModuleView();syncPurchaseInventory();$('pageTitle').textContent=state.activeView==='dashboard'?'Inicio':T(industryTitle(state.activeView));$('pageSubtitle').textContent=state.activeView==='dashboard'?'Resumen simple de tu negocio':' ';applyLanguage();}
 async function add(c,data){if(!canCreate(c)){alert(`Límite alcanzado en plan ${plan().name}. Mejora tu plan.`);show('plans');return null;}if(c==='invoices')data={...data,number:await nextInvoiceNumber(db,uid(),state.invoices,data.date)};return await addDoc(colPath(c),{...data,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});}
 
 function showClientSummary(id){
@@ -2703,7 +2703,9 @@ function inventoryUnitFields(){
   return '<label>Unidad<select data-stock-unit><option value="unidad">Unidad</option><option value="pie">Pie</option><option value="libra">Libra</option><option value="gramo">Gramo</option></select></label>';
 }
 async function readStock(){
-  const snap=await getDocs(colPath('inventory'));
+  return stockRows(await getDocs(colPath('inventory')));
+}
+function stockRows(snap){
   return snap.docs.map(row=>({id:row.id,...row.data()})).sort((a,b)=>a.name.localeCompare(b.name,'es'));
 }
 function bindInvoiceMaterials(editing){
@@ -2827,17 +2829,29 @@ async function cancelInvoiceInventory(id){
   });
 }
 
+let stopPurchaseInventory;
+function syncPurchaseInventory(){
+  const list=$('inventoryReceiptList');
+  if(!auth.currentUser || state.activeView!=='inventory' || lockedModule('inventory')){
+    stopPurchaseInventory?.();
+    stopPurchaseInventory=null;
+    list.textContent='';
+    return;
+  }
+  if(stopPurchaseInventory)return;
+  list.textContent='Cargando existencias…';
+  stopPurchaseInventory=onSnapshot(colPath('inventory'),snapshot=>{
+    const stock=stockRows(snapshot);
+    list.innerHTML=stock.length?table(['Material','Disponibles','Costo promedio'],stock.map(row=>
+      `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td></tr>`).join('')):'Todavía no hay materiales registrados.';
+  },error=>{list.textContent='Inventario no disponible: '+error.message;});
+}
+
 function bindInventoryReceipts(){
   const form=$('inventoryReceiptForm');
   if(!form)return;
   form.querySelector('[data-stock-receipt-unit]').innerHTML=inventoryUnitFields();
-  const list=$('inventoryReceiptList');
-  const refresh=async()=>{
-    const stock=await readStock();
-    list.innerHTML=table(['Material','Disponibles','Costo promedio'],stock.map(row=>
-      `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td></tr>`).join(''));
-  };
-  $('inventoryRefresh').onclick=()=>refresh().catch(error=>{list.textContent=error.message;});
+  const status=$('inventoryReceiptStatus');
   form.onsubmit=async event=>{
     event.preventDefault();
     const button=form.querySelector('[type=submit]');
@@ -2853,9 +2867,8 @@ function bindInventoryReceipts(){
         tx.set(receipt,{itemId:id,units,unitCost:cents,reference:form.elements.reference.value.trim(),createdAt:serverTimestamp()});
       });
       form.reset();
-      list.textContent='Entrada registrada.';
-      await refresh().catch(()=>{list.textContent='Entrada registrada. Actualiza la lista para ver las existencias.';});
-    }catch(error){list.textContent='No se registró la entrada: '+error.message;}
+      status.textContent='Entrada registrada.';
+    }catch(error){status.textContent='No se registró la entrada: '+error.message;}
     finally{button.disabled=false;}
   };
 }
@@ -3859,7 +3872,7 @@ const portalPublisher=createPortalSyncScheduler({getState:()=>state,getOwner:()=
 function scheduleEnabledPortalSync(){portalPublisher.markAll();}
 async function load(){portalPublisher.reset();portalLoadedCollections.clear();const loadingOwner=uid();unsub.forEach(x=>x());unsub=[];const snap=await getDoc(profRef());if(uid()!==loadingOwner)return;if(!snap.exists())await setDoc(profRef(),defaultProfile());unsub.push(onSnapshot(profRef(),s=>{if(uid()!==loadingOwner)return;state.profile=s.data()||defaultProfile();scheduleEnabledPortalSync();render();employeeCommand.schedule();}));COLS.forEach(c=>unsub.push(onSnapshot(colPath(c),s=>{if(uid()!==loadingOwner)return;const rows=s.docs.map(d=>({id:d.id,...d.data()}));state[c]=HISTORY_MODULES.has(c)?sortedHistory(rows):rows;portalLoadedCollections.add(c);if(portalRequiredCollections.includes(c))portalPublisher.observe(c,state[c]);portalPublisher.flush();$('syncStatus').textContent=T('Sincronizado');render();if(['team','services','clients','assets'].includes(c))employeeCommand.schedule();},e=>{$('syncStatus').textContent=T('Firebase bloqueado');console.error(e);})));}
 let previousAccountId='';
-authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){employeeCommand.reset();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
+authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){employeeCommand.reset();stopPurchaseInventory?.();stopPurchaseInventory=null;$('inventoryReceiptList').textContent='';$('inventoryReceiptStatus').textContent='';$('inventoryReceiptForm').reset();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
 
 /* V66 — Search Center por módulo
    Añade buscadores propios sin eliminar funciones existentes. */
