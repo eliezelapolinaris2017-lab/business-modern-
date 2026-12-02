@@ -19,6 +19,7 @@
     payments:['✓','FINANZAS','Cobros','Registra pagos y actualiza balances.'],
     cashflow:['∿','FINANZAS','Flujo de caja','Entradas y salidas del negocio.'],
     purchases:['▥','FINANZAS','Compras','Compras y cuentas por pagar.'],
+    inventory:['▣','OPERACIÓN','Inventario','Existencias y entradas de materiales.'],
     suppliers:['◫','FINANZAS','Suplidores','Crédito, compras y balances.'],
     supplierPayments:['→','FINANZAS','Pagos a suplidores','Pagos y conciliación.'],
     payroll:['$','FINANZAS','Nómina','Pagos y retenciones del equipo.'],
@@ -85,7 +86,7 @@
         if(form && id!=='settings'){
           const btn=document.createElement('button');
           btn.type='button';btn.className='school-module-primary';
-          btn.textContent=id==='payments'?'＋ Registrar cobro':['payroll','supplierPayments'].includes(id)?'＋ Registrar pago':'＋ Nuevo';
+          btn.textContent=id==='inventory'?'＋ Añadir material':id==='payments'?'＋ Registrar cobro':['payroll','supplierPayments'].includes(id)?'＋ Registrar pago':'＋ Nuevo';
           btn.onclick=()=>setFormOpen(form,true);
           actions.appendChild(btn);
         }
