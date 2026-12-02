@@ -236,33 +236,34 @@ function teamBalance(tid){return Math.max(0,teamCommission(tid)-teamRetention(ti
 function supplierPaid(sid){return state.supplierPayments.filter(p=>p.supplierId===sid).reduce((a,p)=>a+Number(p.amount||0),0);}
 function supplierPurchasesTotal(sid){return state.purchases.filter(p=>p.supplierId===sid).reduce((a,p)=>a+Number(p.total||0),0);}
 function paymentAllocations(p){return Array.isArray(p?.allocations)?p.allocations:[];}
+const purchaseCents=value=>Math.round(Number(value||0)*100);
 function purchasePaid(pid){
   return state.supplierPayments.reduce((total,p)=>{
-    const direct=p.purchaseId===pid?Number(p.amount||0):0;
-    const allocated=paymentAllocations(p).filter(a=>a.purchaseId===pid).reduce((sum,a)=>sum+Number(a.amount||0),0);
+    const direct=p.purchaseId===pid?purchaseCents(p.amount):0;
+    const allocated=paymentAllocations(p).filter(a=>a.purchaseId===pid).reduce((sum,a)=>sum+purchaseCents(a.amount),0);
     return total+direct+allocated;
-  },0);
+  },0)/100;
 }
-function purchaseBalance(p){return Math.max(0,Number(p.total||0)-purchasePaid(p.id));}
+function purchaseBalance(p){return Math.max(0,purchaseCents(p.total)-purchaseCents(purchasePaid(p.id)))/100;}
 function supplierPurchaseSort(a,b){return String(a.date||a.dueDate||'').localeCompare(String(b.date||b.dueDate||'')) || String(a.createdAt?.seconds||0).localeCompare(String(b.createdAt?.seconds||0));}
 function allocationsForGeneralPayment(supplierId,amount,{excludePaymentId=''}={}){
-  let remaining=Math.max(0,Number(amount||0));
+  let remaining=Math.max(0,purchaseCents(amount));
   if(!supplierId||remaining<=0)return [];
   const directPaid={};
   const allocatedPaid={};
   state.supplierPayments.forEach(p=>{
     if(p.id===excludePaymentId)return;
-    if(p.purchaseId) directPaid[p.purchaseId]=(directPaid[p.purchaseId]||0)+Number(p.amount||0);
-    paymentAllocations(p).forEach(a=>{allocatedPaid[a.purchaseId]=(allocatedPaid[a.purchaseId]||0)+Number(a.amount||0);});
+    if(p.purchaseId) directPaid[p.purchaseId]=(directPaid[p.purchaseId]||0)+purchaseCents(p.amount);
+    paymentAllocations(p).forEach(a=>{allocatedPaid[a.purchaseId]=(allocatedPaid[a.purchaseId]||0)+purchaseCents(a.amount);});
   });
   const allocations=[];
   [...state.purchases].filter(p=>p.supplierId===supplierId && String(p.status||'')!=='Cancelada').sort(supplierPurchaseSort).forEach(p=>{
     if(remaining<=0)return;
     const already=(directPaid[p.id]||0)+(allocatedPaid[p.id]||0);
-    const balance=Math.max(0,Number(p.total||0)-already);
+    const balance=Math.max(0,purchaseCents(p.total)-already);
     if(balance<=0)return;
     const applied=Math.min(balance,remaining);
-    allocations.push({purchaseId:p.id,purchaseNumber:p.number||p.reference||p.concept||'',amount:applied});
+    allocations.push({purchaseId:p.id,purchaseNumber:p.number||p.reference||p.concept||'',amount:applied/100});
     allocatedPaid[p.id]=(allocatedPaid[p.id]||0)+applied;
     remaining-=applied;
   });
@@ -282,13 +283,13 @@ async function reconcileGeneralSupplierPayments(){
   if(!confirm('Nexus aplicará los pagos generales existentes a las compras pendientes más antiguas de cada suplidor. No se crearán pagos nuevos ni movimientos de caja. ¿Continuar?'))return;
   try{
     const directPaid={};
-    state.supplierPayments.filter(p=>p.purchaseId).forEach(p=>{directPaid[p.purchaseId]=(directPaid[p.purchaseId]||0)+Number(p.amount||0);});
+    state.supplierPayments.filter(p=>p.purchaseId).forEach(p=>{directPaid[p.purchaseId]=(directPaid[p.purchaseId]||0)+purchaseCents(p.amount);});
     const remainingByPurchase={};
-    state.purchases.forEach(p=>{remainingByPurchase[p.id]=Math.max(0,Number(p.total||0)-(directPaid[p.id]||0));});
+    state.purchases.forEach(p=>{remainingByPurchase[p.id]=Math.max(0,purchaseCents(p.total)-(directPaid[p.id]||0));});
     const general=[...state.supplierPayments].filter(p=>!p.purchaseId).sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
     let updated=0,appliedTotal=0;
     for(const pay of general){
-      let remaining=Math.max(0,Number(pay.amount||0));
+      let remaining=Math.max(0,purchaseCents(pay.amount));
       const allocations=[];
       const purchases=[...state.purchases].filter(p=>p.supplierId===pay.supplierId && String(p.status||'')!=='Cancelada').sort(supplierPurchaseSort);
       for(const p of purchases){
@@ -296,14 +297,14 @@ async function reconcileGeneralSupplierPayments(){
         const bal=Math.max(0,remainingByPurchase[p.id]||0);
         if(bal<=0)continue;
         const applied=Math.min(bal,remaining);
-        allocations.push({purchaseId:p.id,purchaseNumber:p.number||p.reference||p.concept||'',amount:applied});
+        allocations.push({purchaseId:p.id,purchaseNumber:p.number||p.reference||p.concept||'',amount:applied/100});
         remainingByPurchase[p.id]=bal-applied; remaining-=applied; appliedTotal+=applied;
       }
       const before=JSON.stringify(paymentAllocations(pay));
       const after=JSON.stringify(allocations);
       if(before!==after){await updateDoc(docPath('supplierPayments',pay.id),{allocations,allocationUpdatedAt:new Date().toISOString()});updated++;}
     }
-    alert(`Reconciliación completada. ${updated} pago(s) general(es) actualizados. ${money(appliedTotal)} aplicado a compras.`);
+    alert(`Reconciliación completada. ${updated} pago(s) general(es) actualizados. ${money(appliedTotal/100)} aplicado a compras.`);
   }catch(err){console.error(err);alert('No se pudo reconciliar: '+(err?.message||err));}
 }
 function purchaseStatus(p){if(String(p.status||'')==='Cancelada')return 'Cancelada';const bal=purchaseBalance(p), paid=purchasePaid(p.id);if(bal<=0)return 'Pagada';if(p.dueDate && p.dueDate<today())return 'Vencida';return paid>0?'Parcial':'Pendiente';}
