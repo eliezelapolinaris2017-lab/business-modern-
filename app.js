@@ -1,3 +1,4 @@
+import { inventoryQuantity, inventoryCents, receiveStock, consumeStock } from './inventory.js?v=1';
 import {billingRankYears, customerBillingRank} from './client-billing-rank.js?v=1';
 import { classifyInvoiceLabor, laborCategories, laborOptions } from './invoice-labor.js?v=4';
 import { laborToday, renderInvoiceLabor } from './labor-report.js?v=2';
@@ -2360,11 +2361,13 @@ async function duplicateInvoice(id){
   if(!canCreate('invoices')){alert('Límite de facturas alcanzado.');show('plans');return;}
   const copy={...inv,number:'INV-'+String(Date.now()).slice(-7),date:today(),dueDate:plusDays(15),status:'Pendiente',serviceId:'',createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
   delete copy.id; delete copy.createdAt; delete copy.updatedAt; delete copy.printedAt;
+  delete copy.inventoryUsage; delete copy.materialCost;
+  copy.items=copy.items?.map(({inventoryItemId,...item})=>item)||[];
   await add('invoices',copy);
 }
 async function cancelInvoice(id){
   if(!confirm('¿Cancelar esta factura?')) return;
-  await updateDoc(docPath('invoices',id),{status:'Cancelada',updatedAt:serverTimestamp()});
+  try{await cancelInvoiceInventory(id);}catch(error){alert(error.message);}
 }
 
 
@@ -2380,11 +2383,7 @@ async function remove(c,id){
   if(c==='invoices'){
     if(!confirm('¿Anular esta factura? Sus cobros saldrán de los totales y quedarán en el historial.'))return;
     try{
-      const ref=docPath(c,id);
-      await runTransaction(db,async tx=>{
-        const invoice=await tx.get(ref);
-        if(invoice.exists())tx.update(ref,{status:'Cancelada',voidedAt:serverTimestamp(),updatedAt:serverTimestamp()});
-      });
+      await cancelInvoiceInventory(id);
     }catch(error){alert('No se pudo anular la factura: '+error.message);}
     return;
   }
@@ -2696,6 +2695,172 @@ function bindInvoiceEditor(guided=false){
   if($('edit_invoice_taxPercent')) $('edit_invoice_taxPercent').oninput=recalc;
   recalc();
 }
+function inventoryIdentity(name, unit){
+  if(!name || name.length>100)throw new Error('Escribe un nombre de hasta 100 caracteres.');
+  return encodeURIComponent(name.normalize('NFC').toLowerCase().replace(/\s+/g,' '))+'~'+unit;
+}
+function inventoryUnitFields(){
+  return '<label>Unidad<select data-stock-unit><option value="unidad">Unidad</option><option value="pie">Pie</option><option value="libra">Libra</option><option value="gramo">Gramo</option></select></label>';
+}
+async function readStock(){
+  const snap=await getDocs(colPath('inventory'));
+  return snap.docs.map(row=>({id:row.id,...row.data()})).sort((a,b)=>a.name.localeCompare(b.name,'es'));
+}
+function bindInvoiceMaterials(editing){
+  editing.materials=[];
+  const fields=$('invoiceMaterialsFields'),list=$('invoiceMaterialsList'),open=$('invoiceMaterialsOpen');
+  const showMaterials=()=>{
+    list.innerHTML=editing.materials.map((line,index)=>`<div>
+      ${esc(line.name)} · ${line.used/1000} ${esc(line.unit)} · ${line.bill?'Facturado':'Costo interno'} · Costo ${money(line.cost/100)}
+      <button type="button" data-stock-remove="${index}">Quitar</button></div>`).join('');
+    list.querySelectorAll('[data-stock-remove]').forEach(button=>button.onclick=()=>{
+      editing.materials.splice(Number(button.dataset.stockRemove),1);
+      showMaterials();
+    });
+  };
+  open.onclick=async()=>{
+    open.disabled=true;
+    try{
+      const stock=await readStock();
+      if(state.editing!==editing)return;
+      fields.innerHTML=`<div class="form-grid">
+        <label>Buscar inventario<input type="search" data-stock-search placeholder="Nombre del material"></label>
+        <label>Material<select data-stock-item></select></label>
+        <div data-stock-new><label>Nombre del material<input data-stock-name maxlength="100"></label>
+          ${inventoryUnitFields()}<label>Cantidad comprada<input data-stock-received type="number" step="0.001"></label>
+          <label>Costo por unidad<input data-stock-cost type="number" step="0.01"></label></div>
+        <label>Cantidad usada<input data-stock-used type="number" step="0.001" value="1"></label>
+        <label>En la factura<select data-stock-bill><option value="internal">Costo interno</option><option value="bill">Cobrar por separado</option></select></label>
+        <label data-stock-sale hidden>Precio de venta por unidad<input data-stock-price type="number" step="0.01"></label>
+        <button type="button" data-stock-add>Agregar a la factura</button>
+        <button type="button" data-stock-close>Cerrar selector</button>
+        <p data-stock-error role="alert"></p></div>`;
+      const field=name=>fields.querySelector('[data-stock-'+name+']');
+      const populate=()=>{
+        const query=field('search').value.trim().toLocaleLowerCase('es');
+        const matches=stock.filter(row=>row.name.toLocaleLowerCase('es').includes(query));
+        field('item').innerHTML=matches.map(row=>`<option value="${esc(row.id)}">${esc(row.name)} · ${row.units/1000} ${esc(row.unit)} disponibles</option>`).join('')+
+          '<option value="">Crear material</option>';
+        field('new').hidden=Boolean(field('item').value);
+      };
+      field('search').oninput=populate;
+      field('item').onchange=()=>field('new').hidden=Boolean(field('item').value);
+      field('bill').onchange=()=>field('sale').hidden=field('bill').value!=='bill';
+      field('close').onclick=()=>{fields.replaceChildren();open.focus();};
+      field('add').onclick=()=>{
+        try{
+          const existing=stock.find(row=>row.id===field('item').value);
+          const unit=existing?.unit||field('unit').value;
+          const name=existing?.name||field('name').value.trim();
+          const id=existing?.id||inventoryIdentity(name,unit);
+          if(editing.materials.some(line=>line.id===id))throw Error('Quita la partida anterior para cambiar su cantidad.');
+          if(!existing&&stock.some(row=>row.id===id))throw Error('El material ya existe. Selecciónalo en el buscador.');
+          const used=inventoryQuantity(field('used').value);
+          const received=existing?0:inventoryQuantity(field('received').value);
+          const unitCost=existing?0:inventoryCents(field('cost').value);
+          const bill=field('bill').value==='bill';
+          const price=bill?inventoryCents(field('price').value):0;
+          const source=existing||receiveStock({name,unit,units:0,value:0},received,unitCost);
+          const {cost}=consumeStock(source,used);
+          editing.materials.push({id,name,unit,used,received,unitCost,bill,price,cost});
+          showMaterials();
+          fields.replaceChildren();
+          open.focus();
+        }catch(error){field('error').textContent=error.message;}
+      };
+      populate();
+      field('search').focus();
+    }catch(error){if(state.editing===editing)fields.textContent='Inventario no disponible: '+error.message;}
+    finally{open.disabled=false;}
+  };
+}
+
+async function saveInvoiceWithInventory(payload,materials){
+  const owner=uid();
+  const invoice=doc(colPath('invoices'));
+  const refs=materials.map(line=>docPath('inventory',line.id));
+  const number=await nextInvoiceNumber(db,owner,state.invoices,payload.date);
+  return runTransaction(db,async tx=>{
+    const snapshots=await Promise.all(refs.map(ref=>tx.get(ref)));
+    materials.forEach((line,index)=>{
+      const saved=snapshots[index].data();
+      if(line.received&&saved)throw Error(line.name+' ya existe. Selecciónalo desde el buscador.');
+      if(!line.received&&!saved)throw Error(line.name+' ya no está disponible.');
+      const current=saved||receiveStock({name:line.name,unit:line.unit,units:0,value:0},line.received,line.unitCost);
+      const {stock,cost}=consumeStock(current,line.used);
+      if(cost!==line.cost)throw Error('Cambió el costo de '+line.name+'. Quita el material y vuelve a seleccionarlo para revisar el margen.');
+      tx.set(refs[index],{...stock,updatedAt:serverTimestamp()},{merge:true});
+    });
+    tx.set(invoice,{...payload,number,inventoryUsage:materials,
+      materialCost:materials.reduce((sum,line)=>sum+line.cost,0)/100,
+      createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+    return invoice;
+  });
+}
+
+async function cancelInvoiceInventory(id){
+  const owner=uid();
+  const invoice=doc(db,'users',owner,'invoices',id);
+  const current=(await getDoc(invoice)).data();
+  if(!current||current.status==='Cancelada')return;
+  const returns=[];
+  for(const line of current.inventoryUsage||[]){
+    const answer=prompt(`Cantidad de ${line.name} devuelta al inventario (máximo ${line.used/1000} ${line.unit}). Escribe 0 si sigue instalado.`,'0');
+    if(answer===null)return;
+    if(answer.trim()==='0')continue;
+    const units=inventoryQuantity(answer);
+    if(units>line.used)throw Error('La devolución supera la cantidad utilizada.');
+    returns.push({id:line.id,name:line.name,units,cost:Math.round(line.cost*units/line.used)});
+  }
+  const refs=returns.map(line=>doc(db,'users',owner,'inventory',line.id));
+  await runTransaction(db,async tx=>{
+    const snapshot=await tx.get(invoice);
+    if(!snapshot.exists()||snapshot.data().status==='Cancelada')return;
+    const stocks=await Promise.all(refs.map(ref=>tx.get(ref)));
+    returns.forEach((line,index)=>{
+      const stock=stocks[index].data();
+      if(!stock)throw Error('Falta el registro de inventario de '+line.name+'.');
+      tx.update(refs[index],{units:stock.units+line.units,value:stock.value+line.cost,updatedAt:serverTimestamp()});
+    });
+    tx.update(invoice,{status:'Cancelada',voidedAt:serverTimestamp(),updatedAt:serverTimestamp(),
+      inventoryReturns:returns.map(({id,units,cost})=>({id,units,cost}))});
+  });
+}
+
+function bindInventoryReceipts(){
+  const form=$('inventoryReceiptForm');
+  if(!form)return;
+  form.querySelector('[data-stock-receipt-unit]').innerHTML=inventoryUnitFields();
+  const list=$('inventoryReceiptList');
+  const refresh=async()=>{
+    const stock=await readStock();
+    list.innerHTML=table(['Material','Disponibles','Costo promedio'],stock.map(row=>
+      `<tr><td>${esc(row.name)}</td><td>${row.units/1000} ${esc(row.unit)}</td><td>${row.units?money(row.value*10/row.units):'—'}</td></tr>`).join(''));
+  };
+  $('inventoryRefresh').onclick=()=>refresh().catch(error=>{list.textContent=error.message;});
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const button=form.querySelector('[type=submit]');
+    button.disabled=true;
+    try{
+      const name=form.elements.material.value.trim(),unit=form.querySelector('[data-stock-unit]').value;
+      const id=inventoryIdentity(name,unit);
+      const units=inventoryQuantity(form.elements.quantity.value),cents=inventoryCents(form.elements.cost.value);
+      const ref=docPath('inventory',id),receipt=doc(colPath('inventoryReceipts'));
+      await runTransaction(db,async tx=>{
+        const current=(await tx.get(ref)).data()||{name,unit,units:0,value:0};
+        tx.set(ref,{...receiveStock(current,units,cents),updatedAt:serverTimestamp()},{merge:true});
+        tx.set(receipt,{itemId:id,units,unitCost:cents,reference:form.elements.reference.value.trim(),createdAt:serverTimestamp()});
+      });
+      form.reset();
+      list.textContent='Entrada registrada.';
+      await refresh().catch(()=>{list.textContent='Entrada registrada. Actualiza la lista para ver las existencias.';});
+    }catch(error){list.textContent='No se registró la entrada: '+error.message;}
+    finally{button.disabled=false;}
+  };
+}
+bindInventoryReceipts();
+
 function newInvoiceWizardHtml(inv,items){
   return `<ol class="invoice-steps" aria-label="Pasos de la factura">
     ${['Cliente y fechas','Partidas','Revisar y guardar'].map((label,index)=>`<li><span>${index+1}</span>${label}</li>`).join('')}
@@ -2714,6 +2879,8 @@ function newInvoiceWizardHtml(inv,items){
   <section data-invoice-step hidden>
     <div class="wizard-section-head"><h3 tabindex="-1">Partidas</h3><button id="edit_addInvoiceLine" type="button">+ Añadir partida</button></div>
     <div id="editInvoiceItemsBox" class="wizard-items">${invoiceEditorItemsHtml(items,true)}</div>
+    <button id="invoiceMaterialsOpen" type="button">+ Añadir material</button>
+    <div id="invoiceMaterialsList"></div><div id="invoiceMaterialsFields"></div>
     <label class="wizard-tax">IVU %<input id="edit_invoice_taxPercent" type="number" min="0" step="0.01" value="${esc(profile().tax??0)}"></label>
   </section>
   <section data-invoice-step hidden>
@@ -2739,7 +2906,9 @@ function readNewInvoiceCustomer(){
   return {client,date,dueDate};
 }
 function readNewInvoiceItems(){
+  const materials=state.editing.materials||[];
   const items=readInvoiceEditorItems().filter(item=>item.description||item.price||item.laborCategory);
+  items.push(...materials.filter(line=>line.bill).map(line=>({description:line.name,qty:line.used/1000,price:line.price/100,inventoryItemId:line.id})));
   const taxPercent=Number($('edit_invoice_taxPercent').value||0);
   if(!Number.isFinite(taxPercent)||taxPercent<0)throw new Error('Indica un porcentaje de IVU válido.');
   if(!items.length)throw new Error('Añade al menos una partida a la factura.');
@@ -2789,6 +2958,7 @@ function bindNewInvoiceWizard(modal,save){
         if(invalid){invalid.reportValidity();return;}
         const {client,date,dueDate}=readNewInvoiceCustomer();
         const {items,subtotal,ivu,total}=readNewInvoiceItems();
+        const materialCost=(state.editing.materials||[]).reduce((sum,line)=>sum+line.cost,0)/100;
         $('invoiceWizardReview').innerHTML=`
           <dl class="wizard-review-client"><div><dt>Cliente</dt><dd>${esc(client.name)}</dd></div>
             <div><dt>Fecha</dt><dd>${esc(niceDate(date))}</dd></div><div><dt>Vencimiento</dt><dd>${esc(niceDate(dueDate))}</dd></div></dl>
@@ -2796,7 +2966,8 @@ function bindNewInvoiceWizard(modal,save){
             <span>${esc(laborCategories[item.laborCategory]||'Materiales u otros cargos')} · ${item.qty} × ${money(item.price)}</span></div>
             <strong>${money(item.qty*item.price)}</strong></li>`).join('')}</ul>
           <dl class="wizard-review-totals"><div><dt>Subtotal</dt><dd>${money(subtotal)}</dd></div>
-            <div><dt>IVU</dt><dd>${money(ivu)}</dd></div><div><dt>Total</dt><dd>${money(total)}</dd></div></dl>`;
+            <div><dt>IVU</dt><dd>${money(ivu)}</dd></div><div><dt>Total</dt><dd>${money(total)}</dd></div>
+            ${state.editing.materials?.length?`<div><dt>Costo de materiales</dt><dd>${money(materialCost)}</dd></div><div><dt>Margen después de materiales, sin IVU</dt><dd>${money(subtotal-materialCost)}</dd></div>`:''}</dl>`;
         showStep(2);
       }else await save();
     }catch(err){setError(err.message);}
@@ -2898,7 +3069,7 @@ function editInvoiceRecord(id){
       editing.savingInvoice=true;
       saveButton.disabled=true;
       if(creating){
-        const ref=await add('invoices',payload);
+        const ref=editing.materials?.length?await saveInvoiceWithInventory(payload,editing.materials):await add('invoices',payload);
         if(!ref){editing.savingInvoice=false;closeEditModal();return;}
       }else{
         await updateDoc(docPath('invoices',id),{
@@ -2923,6 +3094,7 @@ function editInvoiceRecord(id){
     panel.setAttribute('aria-modal','true');
     panel.setAttribute('aria-labelledby','editTitle');
     bindNewInvoiceWizard(m,save);
+    if($('invoiceMaterialsOpen'))bindInvoiceMaterials(editing);
   }
 }
 async function editRecord(c,id){
