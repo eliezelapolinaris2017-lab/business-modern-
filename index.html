@@ -271,6 +271,10 @@
         </dialog>
         <div id="inventoryReceiptStatus" role="status"></div>
         <div id="inventoryReceiptList" aria-live="polite"></div>
+        <section aria-labelledby="inventoryMovementTitle">
+          <h3 id="inventoryMovementTitle">Historial de movimientos</h3>
+          <div id="inventoryMovementList"></div>
+        </section>
       </div></section>
       <section id="billing" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Facturación</h2><span id="invoicesLimit" class="limit-chip"></span></div><div class="toolbar"><button id="newInvoice" class="primary" type="button">Nueva factura</button><button type="button" data-view="labor">Ganancias de labor</button></div><details id="clientBillingRank" class="card-lite">
           <summary>Ranking anual por cliente</summary>
@@ -361,7 +365,7 @@
   </div>
 
   <script type="module" src="payment-links.js?v=51"></script>
-  <script type="module" src="app.js?v=167-gestion-inventario"></script>
+  <script type="module" src="app.js?v=168-movimientos-inventario"></script>
   <script src="nexus-v2.js?v=guided-modules-115" defer></script>
 </body>
 </html>
