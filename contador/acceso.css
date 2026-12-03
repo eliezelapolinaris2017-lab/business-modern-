@@ -3,7 +3,7 @@
   min-height: clamp(10rem, 22vw, 15rem);
   background-color: #102c45;
   background-image:
-    linear-gradient(90deg, #102c45 8%, rgb(16 44 69 / 84%) 46%, rgb(16 44 69 / 52%) 100%),
+    linear-gradient(90deg, #102c45 8%, rgb(16 44 69 / 84%) 46%, rgb(16 44 69 / 40%) 100%),
     url('./libro-contable.webp');
   background-position: center, right 56%;
   background-size: cover;
@@ -14,8 +14,6 @@
   flex-shrink: 0;
   inline-size: clamp(5rem, 14vw, 8.5rem);
   block-size: auto;
-  border-radius: 0.9rem;
-  box-shadow: 0 0.5rem 1.75rem rgb(5 20 34 / 32%);
 }
 
 .accountant-hero #signout {
@@ -26,7 +24,7 @@
 @media (max-width: 38rem) {
   .accountant-hero {
     background-image:
-      linear-gradient(90deg, rgb(16 44 69 / 95%), rgb(16 44 69 / 65%)),
+      linear-gradient(90deg, rgb(16 44 69 / 95%), rgb(16 44 69 / 48%)),
       url('./libro-contable.webp');
   }
 }
