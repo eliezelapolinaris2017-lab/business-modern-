@@ -17,12 +17,20 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./oasis-finanzas-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="./oasis-finanzas-180.png">
 <link rel="stylesheet" href="./portal.css">
-<link rel="stylesheet" href="./acceso.css">
+<link rel="stylesheet" href="./acceso.css?v=2">
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script type="module" src="./portal.mjs?v=6"></script>
 </head>
 <body>
-<header><div><span>Oasis Service Puerto Rico</span><h1>Portal del contador</h1></div><button id="signout" hidden>Salir</button></header>
+<header class="accountant-hero">
+  <div>
+    <span>Oasis Service Puerto Rico</span>
+    <h1>Portal del contador</h1>
+    <button id="signout" hidden>Salir</button>
+  </div>
+  <img class="accountant-hero-logo" src="../portal/icons/oasis-512.png"
+    alt="Logo de Oasis" width="512" height="512">
+</header>
 <main>
 <p id="notice" role="status" aria-live="polite">Conectando…</p>
 <form id="login" hidden>
