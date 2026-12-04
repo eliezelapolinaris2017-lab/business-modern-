@@ -132,6 +132,22 @@
           <div class="two-col"><button id="mAddLine" class="ghost-btn" type="button">+ Añadir partida</button><button id="mAddDiscount" class="ghost-btn" type="button">− Añadir descuento</button></div>
         </div>
 
+        <div class="mobile-card">
+          <h3>Materiales de inventario</h3>
+          <div id="mInvoiceInventoryPicker">
+            <label>Buscar material<input id="mInvoiceInventorySearch" type="search" placeholder="Ej. Palometas" autocomplete="off"></label>
+            <label>Material y existencia<select id="mInvoiceInventorySelect"></select></label>
+            <div class="two-col">
+              <label>Cantidad a usar<input id="mInvoiceInventoryQty" type="number" min="0.001" step="0.001" inputmode="decimal" value="1"></label>
+              <label>Cómo aplicarlo<select id="mInvoiceInventoryMode"><option value="internal">Costo interno</option><option value="bill">Cobrar por separado</option></select></label>
+            </div>
+            <label id="mInvoiceInventoryPriceLabel" hidden>Precio de venta por unidad ($)<input id="mInvoiceInventoryPrice" type="number" min="0" step="0.01" inputmode="decimal" disabled></label>
+            <button id="mInvoiceInventoryAdd" type="button" disabled>+ Añadir material</button>
+            <p id="mInvoiceInventoryStatus" class="muted" role="status"></p>
+          </div>
+          <div id="mInvoiceInventoryLines" class="invoice-lines"></div>
+        </div>
+
         <div class="mobile-card summary-card">
           <div>
             <h3>Resumen</h3>
@@ -253,10 +269,10 @@
   </main>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script type="module" src="mobile.js?v=150-invoice-void"></script>
+  <script type="module" src="mobile.js?v=151-inventory"></script>
   <script>
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?v=140').catch(()=>{}));
+      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?v=151').catch(()=>{}));
     }
   </script>
 </body>

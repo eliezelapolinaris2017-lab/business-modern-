@@ -21,6 +21,7 @@ const vm = require('node:vm');
     invoiceSaving: false,
     editingInvoiceId: null,
     invoiceLines: [],
+    invoiceMaterials: [],
     laborOptions,
     esc: String,
     money: String,
