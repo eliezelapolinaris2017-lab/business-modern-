@@ -1,3 +1,4 @@
+import { inventoryQuantity, inventoryCents, consumeStock } from './inventory.js?v=1';
 import {invoicePaymentFilter} from './cash-ledger.js?v=130';
 import { maintenanceReminder } from './client-outreach.js?v=149';
 import { laborOptions } from './invoice-labor.js?v=4';
@@ -10,15 +11,18 @@ import { createPortalSyncScheduler } from './portal-sync.js?v=121';
 import { buildClientPortalPayload } from './client-portal-data.js?v=118';
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
-import { getFirestore, collection, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v139';
+const APP_VERSION = 'v151';
 let deferredInstallPrompt = null;
 let updateWaiting = null;
 let currentFilter = 'all';
 let currentDocId = null;
 let invoiceLines = [];
+let invoiceMaterials = [];
+let mobileInventory = [];
+let mobileInventoryMessage = 'Cargando existencias…';
 let lastCreatedInvoiceId = null;
 let editingInvoiceId = null;
 let invoiceSaving = false;
@@ -73,10 +77,16 @@ function firebaseMessage(err){
 }
 
 function newLine(description='', qty=1, price=0, discount=0, taxable=true){ return { id:'ln_' + Date.now() + '_' + Math.random().toString(16).slice(2), description, qty:Number(qty||1), price:Number(price||0), discount:Number(discount||0), taxable }; }
-function ensureLines(){ if(!invoiceLines.length) invoiceLines = [newLine()]; }
-function isDiscountLine(l){ return Number(l.price) === 0 && l.taxable === false; }
+function ensureLines(){ if(!invoiceLines.length && !invoiceMaterials.some(line=>line.bill)) invoiceLines = [newLine()]; }
+function isDiscountLine(l){ return !l.inventoryItemId && Number(l.price) === 0 && l.taxable === false; }
 function lineNet(l){ if(isDiscountLine(l)) return -Math.max(0, Number(l.discount)||0); return Math.max(0, (Number(l.qty||0) * Number(l.price||0)) - Number(l.discount||0)); }
-function invoiceCalc(){ const subtotal = invoiceLines.reduce((a,l)=>a + Number(l.qty||0)*Number(l.price||0), 0); const discount = invoiceLines.reduce((a,l)=>a + Number(l.discount||0), 0); const taxableBase = invoiceLines.filter(l=>l.taxable !== false).reduce((a,l)=>a + lineNet(l), 0); const ivu = taxableBase * taxRate(); const total = Math.max(0, subtotal - discount + ivu); return { subtotal, discount, ivu, total }; }
+function billedInventoryLines(){
+  return invoiceMaterials.filter(line=>line.bill).map(line=>({
+    description:line.name, qty:line.used/1000, price:line.price/100,
+    discount:0, taxable:true, inventoryItemId:line.id
+  }));
+}
+function invoiceCalc(){ const lines = [...invoiceLines, ...billedInventoryLines()]; const subtotal = lines.reduce((a,l)=>a + Number(l.qty||0)*Number(l.price||0), 0); const discount = lines.reduce((a,l)=>a + Number(l.discount||0), 0); const taxableBase = lines.filter(l=>l.taxable !== false).reduce((a,l)=>a + lineNet(l), 0); const ivu = taxableBase * taxRate(); const total = Math.max(0, subtotal - discount + ivu); return { subtotal, discount, ivu, total }; }
 function cleanPayload(obj){
   return Object.fromEntries(Object.entries(obj).filter(([,v]) => v !== undefined));
 }
@@ -153,6 +163,11 @@ document.addEventListener('click', async e => {
   }
   const add = e.target.closest('#mAddLine'); if(add){ invoiceLines.push(newLine('',1,0)); renderInvoiceLines(); return; }
   const rm = e.target.closest('[data-remove-line]'); if(rm){ invoiceLines = invoiceLines.filter(l => l.id !== rm.dataset.removeLine); ensureLines(); renderInvoiceLines(); return; }
+  const removeMaterial=e.target.closest('[data-remove-invoice-material]');
+  if(removeMaterial){
+    invoiceMaterials=invoiceMaterials.filter(line=>line.id!==removeMaterial.dataset.removeInvoiceMaterial);
+    renderMobileInventoryPicker();renderMobileInventoryLines();renderInvoiceLines();return;
+  }
   const draft = e.target.closest('#mSaveDraft'); if(draft){ await saveInvoice('Borrador'); return; }
   const preview = e.target.closest('#mPreviewInvoice'); if(preview){ openInvoiceDoc(null, buildInvoicePreviewObject('Vista previa')); return; }
   const last = e.target.closest('#mViewLastDoc'); if(last){ if(lastCreatedInvoiceId) openInvoiceDoc(lastCreatedInvoiceId); else openInvoiceDoc(null, buildInvoicePreviewObject('Vista previa')); return; }
@@ -190,6 +205,12 @@ $('mInstallBtn')?.addEventListener('click', async () => {
   if(deferredInstallPrompt){ deferredInstallPrompt.prompt(); await deferredInstallPrompt.userChoice.catch(()=>{}); deferredInstallPrompt = null; renderSyncDetails(); return; }
   alert('En iPhone/iPad: abre Safari, toca Compartir y selecciona Añadir a pantalla de inicio.');
 });
+$('mInvoiceInventorySearch')?.addEventListener('input',renderMobileInventoryPicker);
+$('mInvoiceInventoryPicker')?.addEventListener('keydown',event=>{
+  if(event.key==='Enter' && event.target.matches('input'))event.preventDefault();
+});
+$('mInvoiceInventoryMode')?.addEventListener('change',toggleMobileInventoryPrice);
+$('mInvoiceInventoryAdd')?.addEventListener('click',addMobileInvoiceMaterial);
 $('mInvoiceForm')?.addEventListener('submit', async e => { e.preventDefault(); await saveInvoice($('mInvStatus')?.value || 'Pendiente'); });
 $('mFollowupForm')?.addEventListener('submit', saveMobileFollowup);
 
@@ -252,13 +273,29 @@ onAuthStateChanged(auth, async user => {
   unsub.forEach(fn => fn()); unsub = [];
   mobilePortalPublisher.reset();mobilePortalLoaded.clear();
   COLS.forEach(c=>state[c]=[]);
+  mobileInventory=[];
+  mobileInventoryMessage='Cargando existencias…';
+  resetMobileInvoiceEditor();
   if(!user){ $('mobileAuth').classList.remove('hidden'); $('mobileApp').classList.add('hidden'); return; }
   $('mobileAuth').classList.add('hidden'); $('mobileApp').classList.remove('hidden');
-  await loadProfile(); ensureLines(); renderInvoiceLines();
+  await loadProfile(); if(uid()!==user.uid)return; ensureLines(); renderInvoiceLines();
   if(openInvoiceOnSignIn){
     openInvoiceOnSignIn=false;
     switchTab('mInvoice');
   }
+  unsub.push(onSnapshot(colRef('inventory'),snap=>{
+    if(uid()!==user.uid)return;
+    mobileInventory=snap.docs.map(d=>({...d.data(),id:d.id}))
+      .filter(stock=>!stock.archivedAt && stock.units>0)
+      .sort((a,b)=>a.name.localeCompare(b.name,'es'));
+    mobileInventoryMessage='';
+    renderMobileInventoryPicker();
+  },error=>{
+    if(uid()!==user.uid)return;
+    mobileInventory=[];
+    mobileInventoryMessage='Inventario no disponible. '+firebaseMessage(error);
+    renderMobileInventoryPicker();
+  }));
   COLS.forEach(c => unsub.push(onSnapshot(colRef(c), snap => { if(uid()!==user.uid)return;state[c] = snap.docs.map(d => ({ id:d.id, ...d.data() })); mobilePortalLoaded.add(c);mobilePortalPublisher.observe(c,state[c]);mobilePortalPublisher.flush();renderAll(); setSync('Sincronizado'); }, () => setSync('Error sync'))));
 });
 
@@ -333,16 +370,73 @@ function setInvoiceStatus(status){
   document.querySelectorAll('[data-invoice-status]').forEach(b => b.classList.toggle('active', b.dataset.invoiceStatus === status));
   renderSummary();
 }
+function renderMobileInventoryPicker(){
+  const picker=$('mInvoiceInventoryPicker');
+  if(!picker)return;
+  picker.hidden=Boolean(editingInvoiceId);
+  if(picker.hidden)return;
+  const select=$('mInvoiceInventorySelect');
+  const selected=select.value;
+  const query=normalizeClientSearch($('mInvoiceInventorySearch').value);
+  const matches=mobileInventory.filter(stock=>!invoiceMaterials.some(line=>line.id===stock.id)
+    && normalizeClientSearch(stock.name).includes(query));
+  select.replaceChildren(new Option('Selecciona un material',''),...matches.map(stock=>
+    new Option(stock.name+' · '+stock.units/1000+' '+stock.unit,stock.id)));
+  if(matches.some(stock=>stock.id===selected))select.value=selected;
+  select.disabled=!matches.length;
+  $('mInvoiceInventoryAdd').disabled=!matches.length;
+  $('mInvoiceInventoryStatus').textContent=mobileInventoryMessage ||
+    (matches.length ? '' : 'No hay materiales disponibles para esta búsqueda.');
+}
+
+function toggleMobileInventoryPrice(){
+  const bill=$('mInvoiceInventoryMode').value==='bill';
+  $('mInvoiceInventoryPriceLabel').hidden=!bill;
+  $('mInvoiceInventoryPrice').disabled=!bill;
+}
+
+function renderMobileInventoryLines(materials=invoiceMaterials){
+  $('mInvoiceInventoryLines').innerHTML=materials.map(line=>`
+    <div class="invoice-line">
+      <div class="line-head"><b>${esc(line.name)}</b>${editingInvoiceId ? '' :
+        `<button type="button" data-remove-invoice-material="${esc(line.id)}">Quitar</button>`}</div>
+      <small>${line.used/1000} ${esc(line.unit)} · ${line.bill ? 'Cobrado por separado' : 'Costo interno'}</small>
+      <div class="line-footer"><span>Costo: ${money(line.cost/100)}</span>${line.bill ?
+        `<b>Venta sin IVU: ${money(line.price*line.used/100000)}</b>` : ''}</div>
+    </div>`).join('');
+}
+
+function addMobileInvoiceMaterial(){
+  const message=$('mInvoiceInventoryStatus');
+  try{
+    const stock=mobileInventory.find(row=>row.id===$('mInvoiceInventorySelect').value);
+    if(!stock || invoiceMaterials.some(line=>line.id===stock.id))throw Error('Selecciona un material disponible.');
+    const used=inventoryQuantity($('mInvoiceInventoryQty').value);
+    const bill=$('mInvoiceInventoryMode').value==='bill';
+    const price=bill?inventoryCents($('mInvoiceInventoryPrice').value):0;
+    const {cost}=consumeStock(stock,used);
+    invoiceMaterials.push({id:stock.id,name:stock.name,unit:stock.unit,used,cost,bill,price,received:0,unitCost:0});
+    const [onlyLine]=invoiceLines;
+    if(bill && invoiceLines.length===1 && !onlyLine.description.trim() && !onlyLine.price &&
+      !onlyLine.discount && !onlyLine.requiresLabor && !onlyLine.laborCategory)invoiceLines=[];
+    $('mInvoiceInventorySearch').value='';
+    $('mInvoiceInventoryQty').value='1';
+    $('mInvoiceInventoryPrice').value='';
+    renderMobileInventoryPicker();renderMobileInventoryLines();renderInvoiceLines();
+    message.textContent='Material añadido a la factura.';
+  }catch(error){message.textContent=error.message;}
+}
+
 function renderInvoiceLines(){
   ensureLines();
   const box = $('mInvoiceLines'); if(!box) return;
   box.innerHTML = invoiceLines.map((l, idx) => `
     <div class="invoice-line" data-line-row="${esc(l.id)}">
-      <div class="line-head"><span>${isDiscountLine(l) ? 'Descuento' : 'Línea ' + (idx + 1)}</span><button class="danger" data-remove-line="${esc(l.id)}" type="button">Borrar</button></div>
-      ${isDiscountLine(l) ? '' : `<label>Tipo de labor${l.requiresLabor ? ' *' : ''}<select data-line-field="laborCategory" ${l.requiresLabor ? 'required' : ''}>${laborOptions(l.laborCategory, l.requiresLabor ? 'Selecciona el tipo de labor' : 'Materiales u otros cargos')}</select></label>`}
+      <div class="line-head"><span>${isDiscountLine(l) ? 'Descuento' : 'Línea ' + (idx + 1)}</span>${l.inventoryItemId ? '' : `<button class="danger" data-remove-line="${esc(l.id)}" type="button">Borrar</button>`}</div>
+      ${isDiscountLine(l)||l.inventoryItemId ? '' : `<label>Tipo de labor${l.requiresLabor ? ' *' : ''}<select data-line-field="laborCategory" ${l.requiresLabor ? 'required' : ''}>${laborOptions(l.laborCategory, l.requiresLabor ? 'Selecciona el tipo de labor' : 'Materiales u otros cargos')}</select></label>`}
       <label>Descripción *<textarea data-line-field="description" rows="2" maxlength="220" placeholder="Ej. Mantenimiento preventivo 6 meses" required>${esc(l.description)}</textarea></label>
       ${isDiscountLine(l) ? `<label>Importe a descontar ($)<input data-line-field="discount" type="number" min="0" step="0.01" value="${esc(l.discount)}" /></label><small>Se resta del total. No lo añadas si el depósito ya está registrado como pago.</small>` : `<div class="three-col">
-        <label>Cant.<input data-line-field="qty" type="number" min="1" step="1" value="${esc(l.qty)}" /></label>
+        <label>Cant.<input data-line-field="qty" type="number" min="${l.inventoryItemId ? "0.001" : "1"}" step="${l.inventoryItemId ? "0.001" : "1"}" ${l.inventoryItemId ? "readonly" : ""} value="${esc(l.qty)}" /></label>
         <label>Precio<input data-line-field="price" type="number" min="0" step="0.01" value="${esc(l.price)}" /></label>
         <label>Desc.<input data-line-field="discount" type="number" min="0" step="0.01" value="${esc(l.discount)}" /></label>
       </div>`}
@@ -481,6 +575,9 @@ function resetMobileInvoiceEditor(){
   editingInvoiceId=null;
   $('mInvoiceForm').reset();
   invoiceLines=[newLine()];
+  invoiceMaterials=[];
+  toggleMobileInventoryPrice();
+  renderMobileInventoryPicker();renderMobileInventoryLines();
   $('mInvoiceEditorTitle').textContent='Nueva factura';
   $('mCancelInvoiceEdit').hidden=true;
   $('mSaveInvoice').textContent='Guardar factura';
@@ -493,6 +590,8 @@ function editMobileInvoice(id){
   invoiceEditReturnView=document.querySelector('.mobile-view.active')?.id||'mInvoices';
   if(inv.status==='Cancelada')return alert('La factura está cancelada.');
   editingInvoiceId=id;
+  invoiceMaterials=[];
+  renderMobileInventoryPicker();renderMobileInventoryLines(inv.inventoryUsage||[]);
   const set=(id,value)=>{$(id).value=value??'';};
   switchTab('mInvoice');
   renderSelects();
@@ -503,7 +602,7 @@ function editMobileInvoice(id){
   }
   set('mInvNotes',inv.notes||'');
   const items=inv.items?.length?inv.items:[{description:inv.serviceTitle||inv.serviceType||'Servicio',qty:1,price:inv.subtotal??inv.total??0,taxable:Number(inv.ivu||inv.tax||0)>0}];
-  invoiceLines=items.map(l=>({...newLine(l.description||l.desc||'',l.qty??l.quantity??1,l.price??l.unitPrice??0,l.discount||0,l.taxable!==false),laborCategory:l.laborCategory||''}));
+  invoiceLines=items.map(l=>({...newLine(l.description||l.desc||'',l.qty??l.quantity??1,l.price??l.unitPrice??0,l.discount||0,l.taxable!==false),laborCategory:l.laborCategory||'',inventoryItemId:l.inventoryItemId||''}));
   $('mInvoiceEditorTitle').textContent='Editar factura '+(inv.number||'');
   $('mSaveInvoice').textContent='Guardar cambios';$('mCancelInvoiceEdit').hidden=false;$('mSaveDraft').hidden=true;
   $('mInvNumber').readOnly=true;
@@ -520,7 +619,7 @@ async function saveInvoice(forcedStatus){
   const selectedName=String(c.name||'').trim();
   if(!sameClient && (!c.id||!selectedName))return alert('Selecciona cliente.');
   ensureLines();
-  const validLines = invoiceLines.filter(l => String(l.description || '').trim() && Number(l.qty || 0) > 0);
+  const validLines = [...invoiceLines, ...(existing ? [] : billedInventoryLines())].filter(l => String(l.description || '').trim() && Number(l.qty || 0) > 0);
   if(!validLines.length) return alert('Añade al menos una línea con descripción y cantidad.');
   const calc = invoiceCalc();
   let status = forcedStatus || $('mInvStatus').value || 'Pendiente';
@@ -529,7 +628,8 @@ async function saveInvoice(forcedStatus){
   const payload = { number, date:$('mInvDate').value, dueDate:$('mInvDue').value, ...(!sameClient ? {clientId:c.id,clientName:selectedName} : {}),
     ...(sameClient && !String(existing.clientName||'').trim() && selectedName ? {clientName:selectedName} : {}),
     invoiceType:$('mInvType').value,
-    ...(!existing ? {serviceTitle:validLines[0].description} : {}), items:validLines.map(l => ({ description:l.description, qty:Number(l.qty||1), price:Number(l.price||0), discount:Number(l.discount||0), taxable:l.taxable !== false, total:lineNet(l), laborCategory:l.laborCategory||'' })), subtotal:calc.subtotal, discount:calc.discount, ivu:calc.ivu, tax:calc.ivu, taxPercent:taxRate()*100, total:calc.total, status, notes:$('mInvNotes').value, terms:'Pago según acuerdo.', sourceType:'mobile-v62', paymentMethod:$('mInvPaymentMethod').value || '', updatedAt:serverTimestamp(), createdAt:serverTimestamp() };
+    ...(!existing ? {serviceTitle:validLines[0].description} : {}), items:validLines.map(l => ({ description:l.description, qty:Number(l.qty||1), price:Number(l.price||0), discount:Number(l.discount||0), taxable:l.taxable !== false, total:lineNet(l), laborCategory:l.laborCategory||'', ...(l.inventoryItemId ? {inventoryItemId:l.inventoryItemId} : {}) })), subtotal:calc.subtotal, discount:calc.discount, ivu:calc.ivu, tax:calc.ivu, taxPercent:taxRate()*100, total:calc.total, status, notes:$('mInvNotes').value, terms:'Pago según acuerdo.', sourceType:'mobile-v62', paymentMethod:$('mInvPaymentMethod').value || '', updatedAt:serverTimestamp(), createdAt:serverTimestamp() };
+  const materials=existing ? [] : [...invoiceMaterials];
   invoiceSaving=true;const button=$('mSaveInvoice');if(button)button.disabled=true;
   try{
   if(existing){
@@ -539,16 +639,41 @@ async function saveInvoice(forcedStatus){
     const back=invoiceEditReturnView;resetMobileInvoiceEditor();renderAll();if(back)switchTab(back);openInvoiceDoc(existing.id,updated);return;
   }
   payload.number=await nextInvoiceNumber(db,uid(),state.invoices,payload.date);
-  const ref = await addDoc(colRef('invoices'), payload);
-  lastCreatedInvoiceId = ref.id;
-  if(status === 'Pagada'){
-    await addDoc(colRef('payments'), { invoiceId:ref.id, invoiceNumber:payload.number, date:$('mInvDate').value || today(), method:$('mInvPaymentMethod').value || 'Móvil', amount:calc.total, note:'Pago registrado al crear factura móvil', createdAt:serverTimestamp() });
-  }
+  const payment=status==='Pagada' ? {invoiceNumber:payload.number,date:payload.date||today(),
+    method:payload.paymentMethod||'Móvil',amount:calc.total,note:'Pago registrado al crear factura móvil',
+    createdAt:serverTimestamp()} : null;
+  const ref=materials.length
+    ? await saveMobileInvoiceWithInventory(payload,materials,payment)
+    : await addDoc(colRef('invoices'),payload);
+  lastCreatedInvoiceId=ref.id;
+  if(payment && !materials.length)await addDoc(colRef('payments'),{...payment,invoiceId:ref.id});
   await createAutoFollowupFromInvoice(ref.id, payload).catch(err => console.warn('No se pudo crear seguimiento automático:', err));
   resetMobileInvoiceEditor();openInvoiceDoc(null, { id:ref.id, ...payload });
   }catch(error){alert('No se pudo guardar la factura: '+(error.message||error));}
   finally{invoiceSaving=false;if(button)button.disabled=false;}
 }
+async function saveMobileInvoiceWithInventory(payload,materials,payment){
+  const invoice=doc(colRef('invoices'));
+  const paymentRef=payment ? doc(colRef('payments')) : null;
+  const refs=materials.map(line=>docRef('inventory',line.id));
+  return runTransaction(db,async tx=>{
+    const stocks=await Promise.all(refs.map(ref=>tx.get(ref)));
+    materials.forEach((line,index)=>{
+      const current=stocks[index].data();
+      if(!current || current.archivedAt || current.name!==line.name || current.unit!==line.unit){
+        throw Error('Cambió el registro de '+line.name+'. Quita el material y vuelve a seleccionarlo.');
+      }
+      const {stock,cost}=consumeStock(current,line.used);
+      if(cost!==line.cost)throw Error('Cambió el costo de '+line.name+'. Quita el material y vuelve a seleccionarlo.');
+      tx.update(refs[index],{units:stock.units,value:stock.value,updatedAt:serverTimestamp()});
+    });
+    const materialCost=materials.reduce((sum,line)=>sum+line.cost,0)/100;
+    tx.set(invoice,{...payload,inventoryUsage:materials,materialCost});
+    if(paymentRef)tx.set(paymentRef,{...payment,invoiceId:invoice.id});
+    return invoice;
+  });
+}
+
 async function createAutoFollowupFromInvoice(invoiceId, inv){
   const type = String(inv.invoiceType || inv.type || '').toLowerCase();
   const shouldCreate = type.includes('mant') || type.includes('instal');
@@ -933,7 +1058,7 @@ async function buildInvoicePdfFileFallback(inv, filename){
 function invoiceShareText(inv){ return `${state.profile?.businessName || 'Nexus Business'}\nFactura: ${inv.number}\nCliente: ${inv.clientName}\nTotal: ${money(inv.total)}\nEstado: ${invoiceStatus(inv)}\nBalance: ${money(invoiceBalance(inv))}`; }
 function buildInvoicePreviewObject(number='Vista previa'){
   const c = clientBy($('mInvClient')?.value); const calc = invoiceCalc();
-  return { number, date:$('mInvDate')?.value || today(), dueDate:$('mInvDue')?.value || plusDays(15), clientName:c.name || 'Cliente', invoiceType:$('mInvType')?.value || 'Servicio', items:invoiceLines.map(l => ({ description:l.description, qty:l.qty, price:l.price, discount:l.discount, taxable:l.taxable, total:lineNet(l) })), subtotal:calc.subtotal, discount:calc.discount, ivu:calc.ivu, taxPercent:taxRate()*100, total:calc.total, status:$('mInvStatus')?.value || 'Pendiente', notes:$('mInvNotes')?.value || '' };
+  return { number, date:$('mInvDate')?.value || today(), dueDate:$('mInvDue')?.value || plusDays(15), clientName:c.name || 'Cliente', invoiceType:$('mInvType')?.value || 'Servicio', items:[...invoiceLines,...billedInventoryLines()].filter(l=>l.description.trim()&&l.qty>0).map(l => ({ description:l.description, qty:l.qty, price:l.price, discount:l.discount, taxable:l.taxable, total:lineNet(l) })), subtotal:calc.subtotal, discount:calc.discount, ivu:calc.ivu, taxPercent:taxRate()*100, total:calc.total, status:$('mInvStatus')?.value || 'Pendiente', notes:$('mInvNotes')?.value || '' };
 }
 
 function niceDate(v){

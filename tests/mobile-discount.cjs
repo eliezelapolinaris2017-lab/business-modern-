@@ -1,6 +1,6 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const src=fs.readFileSync('mobile.js','utf8');
-const ctx={invoiceLines:[],taxRate:()=>0.115};vm.createContext(ctx);
+const ctx={invoiceLines:[],invoiceMaterials:[],taxRate:()=>0.115};vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf('function newLine('),src.indexOf('function cleanPayload(')),ctx);
 ctx.invoiceLines=[ctx.newLine('Servicio',1,100,0,true),ctx.newLine('Descuento',1,0,25,false)];
 let c=ctx.invoiceCalc();assert.equal(c.subtotal,100);assert.equal(c.discount,25);assert.equal(c.ivu,11.5);assert.equal(c.total,86.5);assert.equal(ctx.lineNet(ctx.invoiceLines[1]),-25);
