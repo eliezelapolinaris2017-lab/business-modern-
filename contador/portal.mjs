@@ -8,7 +8,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js';
 import {firebaseConfig} from '../firebase-config.js';
 import {cashDate} from '../cash-ledger.js';
-import {buildAccountingReport, newestFirst, validMonth} from './report.mjs?v=4';
+import {buildAccountingReport, newestFirst, validMonth} from './report.mjs?v=5';
 import {purchaseOrderHtml} from '../purchase-order.js?v=137';
 
 const params = new URLSearchParams(location.search);

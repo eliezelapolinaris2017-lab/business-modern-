@@ -1,4 +1,4 @@
-import {laborCategories, summarizeInvoiceLabor} from '../invoice-labor.js?v=4';
+import {laborCategories, summarizeInvoiceLabor} from '../invoice-labor.js?v=5';
 import {buildCashLedger, cashDate, invoicePaymentFilter} from '../cash-ledger.js?v=130';
 
 export const newestFirst = (a, b) => String(b.date || '').localeCompare(String(a.date || ''))

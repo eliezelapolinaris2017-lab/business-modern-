@@ -1,6 +1,7 @@
 export const laborCategories = Object.freeze({
   installation: 'Labor de instalación',
   maintenance: 'Labor de mantenimiento',
+  technicalVisit: 'Visitas técnicas',
   electrical: 'Labor de electricidad',
   domestic: 'Labor de servicio doméstico',
   other: 'Otra labor'
@@ -11,6 +12,18 @@ export function laborOptions(selected, placeholder = 'Sin clasificar como labor'
     Object.entries(laborCategories).map(([key, label]) =>
       `<option value="${key}"${selected === key ? ' selected' : ''}>${label}</option>`
     ).join('');
+}
+
+function reportLaborCategory(item) {
+  const category = item.laborCategory;
+  if (item.inventoryItemId) return '';
+  if (category && category !== 'other') return category;
+
+  // Generic historical lines are only regrouped when their description explicitly names the visit.
+  const description = String(item.description || item.desc || '').normalize('NFD')
+    .replace(/\p{M}/gu, '').trim().toLowerCase();
+  if (/^(?:servicio de )?visitas? tecnicas?(?: (?:de|para) diagnostico)?[.!]?$/.test(description)) return 'technicalVisit';
+  return category;
 }
 
 export function summarizeInvoiceLabor(invoices, range) {
@@ -24,12 +37,13 @@ export function summarizeInvoiceLabor(invoices, range) {
     const lines = [];
     let invoiceTotal = 0;
     for (const item of invoice.items || []) {
-      if (!Object.hasOwn(categories, item.laborCategory)) continue;
+      const category = reportLaborCategory(item);
+      if (!Object.hasOwn(categories, category)) continue;
       const gross = Number(item.qty ?? item.quantity ?? 1) * Number(item.price ?? item.unitPrice ?? 0);
       const net = Math.round((Math.max(0, gross - (Number(item.discount) || 0)) + Number.EPSILON) * 100);
       if (!Number.isFinite(net) || !net) continue;
-      lines.push({ item, cents: net });
-      categories[item.laborCategory] += net;
+      lines.push({ item, category, cents: net });
+      categories[category] += net;
       invoiceTotal += net;
     }
     if (!invoiceTotal) continue;

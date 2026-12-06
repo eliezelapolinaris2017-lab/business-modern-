@@ -1,4 +1,4 @@
-import { laborCategories, summarizeInvoiceLabor } from './invoice-labor.js?v=4';
+import { laborCategories, summarizeInvoiceLabor } from './invoice-labor.js?v=5';
 
 const monthFormat = new Intl.DateTimeFormat('es-PR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const monthName = new Intl.DateTimeFormat('es-PR', { month: 'long', timeZone: 'UTC' });
@@ -57,7 +57,7 @@ export function filterLaborRows(rows, search, category) {
     const description = normalize([row.invoice.number, row.invoice.clientName].join(' '));
     if (!terms.every(term => description.includes(term))) return [];
     if (!category) return [row];
-    const lines = row.lines.filter(({ item }) => item.laborCategory === category);
+    const lines = row.lines.filter(line => line.category === category);
     return lines.length ? [{ ...row, lines, cents: lines.reduce((sum, line) => sum + line.cents, 0) }] : [];
   });
 }
@@ -141,8 +141,8 @@ export function renderInvoiceLabor(root, invoices, date, money, escape, invoiceS
         </tr><tr id="${detailId}" class="labor-detail-row" role="row" hidden><td role="cell" colspan="6"><div class="labor-detail">
           <div class="labor-detail-head"><strong>Partidas de labor · ${escape(invoice.number || 'Factura')}</strong>
             ${invoice.id ? `<button type="button" class="labor-detail-button" data-labor-open="${escape(invoice.id)}">Ver factura</button>` : ''}</div>
-          <ul>${lines.map(({ item, cents }) => `<li><div><strong>${escape(item.description || item.desc || laborCategories[item.laborCategory])}</strong>
-            <small>${laborCategories[item.laborCategory]} · Cant. ${escape(item.qty ?? item.quantity ?? 1)}</small></div>
+          <ul>${lines.map(({ item, category, cents }) => `<li><div><strong>${escape(item.description || item.desc || laborCategories[category])}</strong>
+            <small>${laborCategories[category]} · Cant. ${escape(item.qty ?? item.quantity ?? 1)}</small></div>
             <strong class="labor-amount">${moneyFromCents(cents)}</strong></li>`).join('')}</ul>
         </div></td></tr>`;
       }).join('')}</tbody></table></div>`;
