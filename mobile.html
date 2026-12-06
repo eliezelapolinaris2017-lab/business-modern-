@@ -202,6 +202,18 @@
     </section>
 
     <section id="mClients" class="mobile-view">
+      <details id="mRequestImportPanel" class="mobile-card client-create">
+        <summary>Importar solicitud de Oasis</summary>
+        <div class="mobile-form compact">
+          <label>Mensaje de WhatsApp<textarea id="mRequestImportText" rows="5" maxlength="16000" placeholder="Copia y pega la solicitud completa"></textarea></label>
+          <label>O abre un archivo de solicitud (.txt)<input id="mRequestImportFile" type="file" accept=".txt,text/plain"></label>
+          <div class="action-strip">
+            <button id="mRequestImportReview" class="primary" type="button">Revisar datos</button>
+            <button id="mRequestImportExport" type="button" hidden>Exportar .txt</button>
+          </div>
+          <p id="mRequestImportStatus" class="muted" role="status"></p>
+        </div>
+      </details>
       <details id="mNewClientPanel" class="mobile-card client-create"><summary>Nuevo cliente <span>Crear contacto</span></summary>
         <form id="mClientForm" class="mobile-form compact client-mobile-form">
           <label>Nombre del cliente *<input id="mClientName" autocomplete="name" placeholder="Nombre o compañía" required /></label>
@@ -269,10 +281,10 @@
   </main>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script type="module" src="mobile.js?v=151-inventory"></script>
+  <script type="module" src="mobile.js?v=152-service-request"></script>
   <script>
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?v=151').catch(()=>{}));
+      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?v=152').catch(()=>{}));
     }
   </script>
 </body>

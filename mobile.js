@@ -1,3 +1,4 @@
+import { parseServiceRequest, exportServiceRequest, serviceRequestNotes, findRequestClient, requestPhone } from './service-request-import.js?v=1';
 import { inventoryQuantity, inventoryCents, consumeStock } from './inventory.js?v=1';
 import {invoicePaymentFilter} from './cash-ledger.js?v=130';
 import { maintenanceReminder } from './client-outreach.js?v=149';
@@ -11,10 +12,11 @@ import { createPortalSyncScheduler } from './portal-sync.js?v=121';
 import { buildClientPortalPayload } from './client-portal-data.js?v=118';
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
-import { getFirestore, collection, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, getDocsFromServer, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v151';
+const APP_VERSION = 'v152';
+let importedRequest = null;
 let deferredInstallPrompt = null;
 let updateWaiting = null;
 let currentFilter = 'all';
@@ -138,7 +140,7 @@ function switchTab(id){
 document.addEventListener('click', async e => {
   const tab = e.target.closest('[data-tab]'); if(tab){ if(tab.dataset.tab==='mInvoice'&&editingInvoiceId)resetMobileInvoiceEditor();switchTab(tab.dataset.tab); return; }
   const invClient = e.target.closest('[data-new-invoice-client]'); if(invClient){ startInvoiceForClient(invClient.dataset.newInvoiceClient); return; }
-  if(e.target.closest('#mClearClient')){ $('mClientForm')?.reset(); return; }
+  if(e.target.closest('#mClearClient')){ $('mClientForm')?.reset(); importedRequest=null; return; }
   const f = e.target.closest('[data-follow-filter]'); if(f){ currentFilter = f.dataset.followFilter; document.querySelectorAll('[data-follow-filter]').forEach(b => b.classList.toggle('active', b === f)); renderFollowups(); return; }
   const complete = e.target.closest('[data-complete-follow]'); if(complete){ await completeFollowup(complete.dataset.completeFollow); return; }
   const del = e.target.closest('[data-delete-follow]'); if(del && confirm('¿Borrar seguimiento?')){ await deleteDoc(docRef('followups', del.dataset.deleteFollow)); return; }
@@ -198,6 +200,29 @@ $('mForceReload')?.addEventListener('click', async () => {
   location.reload();
 });
 $('mClientSearch')?.addEventListener('input', renderClients);
+$('mRequestImportReview')?.addEventListener('click', reviewMobileRequest);
+$('mRequestImportText')?.addEventListener('input',()=>{
+  $('mRequestImportStatus').textContent='';
+  $('mRequestImportExport').hidden=true;
+});
+$('mRequestImportFile')?.addEventListener('change',async event=>{
+  const file=event.target.files[0];
+  event.target.value='';
+  if(!file)return;
+  try{
+    if(file.size>64000)throw Error('El archivo excede el tamaño permitido.');
+    $('mRequestImportText').value=await file.text();
+    reviewMobileRequest();
+  }catch(error){$('mRequestImportStatus').textContent=error.message;}
+});
+$('mRequestImportExport')?.addEventListener('click',()=>{
+  const data=parseServiceRequest($('mRequestImportText').value);
+  const url=URL.createObjectURL(new Blob([exportServiceRequest(data)],{type:'text/plain;charset=utf-8'}));
+  const link=document.createElement('a');
+  link.href=url;link.download='solicitud-oasis.txt';
+  document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+});
 $('mClientForm')?.addEventListener('submit', saveMobileClient);
 $('mHistorySearch')?.addEventListener('input', renderHistory);
 $('mRefreshInvoices')?.addEventListener('click', () => renderAll());
@@ -273,6 +298,8 @@ onAuthStateChanged(auth, async user => {
   unsub.forEach(fn => fn()); unsub = [];
   mobilePortalPublisher.reset();mobilePortalLoaded.clear();
   COLS.forEach(c=>state[c]=[]);
+  clearMobileRequest();
+  $('mClientForm').reset();
   mobileInventory=[];
   mobileInventoryMessage='Cargando existencias…';
   resetMobileInvoiceEditor();
@@ -325,6 +352,62 @@ function renderSelects(){
   if($('mInvDue') && !$('mInvDue').value) $('mInvDue').value = plusDays(15);
   if($('mFollowDue') && !$('mFollowDue').value) $('mFollowDue').value = plusMonths(today(), 6);
 }
+const requestClientFields = {
+  name:'mClientName', phone:'mClientPhone', email:'mClientEmail',
+  city:'mClientCity', address:'mClientAddress'
+};
+
+function clearMobileRequest(){
+  importedRequest=null;
+  $('mRequestImportText').value='';
+  $('mRequestImportFile').value='';
+  $('mRequestImportStatus').textContent='';
+  $('mRequestImportExport').hidden=true;
+  $('mRequestImportPanel').open=false;
+}
+
+function reviewMobileRequest(){
+  const status=$('mRequestImportStatus');
+  $('mRequestImportExport').hidden=true;
+  try{
+    const data=parseServiceRequest($('mRequestImportText').value);
+    $('mRequestImportExport').hidden=false;
+    const existing=findRequestClient(state.clients,data.phone,data.email);
+    if(existing){
+      $('mClientSearch').value=existing.name||data.phone;
+      renderClients();
+      status.textContent='Ya existe un cliente con ese contacto: '+(existing.name||'cliente registrado')+'.';
+      return;
+    }
+    const inputs=[...Object.values(requestClientFields),'mClientNotes','mClientTag'];
+    if(inputs.some(id=>$(id).value) && !confirm('¿Reemplazar los datos que ya escribiste en el formulario de cliente?'))return;
+    $('mClientForm').reset();
+    for(const [key,id] of Object.entries(requestClientFields))$(id).value=data[key]||'';
+    $('mClientNotes').value=serviceRequestNotes(data);
+    importedRequest=data;
+    $('mNewClientPanel').open=true;
+    status.textContent='Revisa los datos y toca Guardar cliente.';
+    $('mNewClientPanel').scrollIntoView({block:'start',behavior:'smooth'});
+  }catch(error){status.textContent=error.message;}
+}
+
+async function addMobileRequestClient(payload){
+  const phone=requestPhone(payload.phone);
+  if(phone.length!==10)throw Error('Escribe un teléfono válido de 10 dígitos.');
+  const clients=colRef('clients');
+  const snapshot=await getDocsFromServer(clients);
+  const match=findRequestClient(snapshot.docs.map(row=>row.data()),payload.phone,payload.email);
+  if(match)throw Error('Ya existe un cliente con ese contacto: '+(match.name||'cliente registrado')+'.');
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(phone));
+  const key=Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+  const ref=doc(clients,'oasis_'+key);
+  await runTransaction(db,async tx=>{
+    if((await tx.get(ref)).exists())throw Error('Este contacto ya se importó.');
+    tx.set(ref,payload);
+  });
+  return ref;
+}
+
 async function saveMobileClient(e){
   e.preventDefault();
   const name = $('mClientName')?.value?.trim();
@@ -338,18 +421,33 @@ async function saveMobileClient(e){
     address: $('mClientAddress')?.value?.trim() || '',
     tags: tag ? [tag] : [],
     notes: $('mClientNotes')?.value?.trim() || '',
-    sourceType: 'mobile',
+    sourceType: importedRequest ? 'oasis-service-request' : 'mobile',
+    ...(importedRequest ? {oasisServiceRequest: importedRequest} : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   };
-  const button=e.target.querySelector('[type=submit]');if(button)button.disabled=true;
+  const button=e.target.querySelector('[type=submit]');
+  if(button?.disabled)return;
+  if(button)button.disabled=true;
   try{
-  const ref = await addDoc(colRef('clients'), payload);
+  const importing=Boolean(importedRequest);
+  const owner=uid();
+  const ref=importing ? await addMobileRequestClient(payload) : await addDoc(colRef('clients'),payload);
+  if(uid()!==owner)return;
   e.target.reset();
   setSync('Cliente guardado · sincronizando');
-  switchTab('mInvoice');
   if(!state.clients.some(c=>c.id===ref.id))state.clients.push({id:ref.id,...payload});
   renderSelects();
+  if(importing && !returnClientPicker){
+    clearMobileRequest();
+    $('mNewClientPanel').open=false;
+    $('mClientSearch').value=payload.name;
+    renderClients();
+    showMobileNotice('Cliente guardado con su solicitud de Oasis.','ok');
+    return;
+  }
+  if(importing)clearMobileRequest();
+  switchTab('mInvoice');
   const picker=returnClientPicker||'mInvClient';returnClientPicker=null;
   $('mNewClientPanel').open=false;
   if(picker==='mFollowClient'){switchTab('mFollowups');document.querySelector('.follow-create').open=true;}
@@ -552,7 +650,7 @@ function renderClients(){
   const q = String($('mClientSearch')?.value || '').toLowerCase();
   const rows = state.clients.filter(c => [c.name,c.phone,c.email,c.address].join(' ').toLowerCase().includes(q)).sort((a,b)=>String(a.name||'').trim().localeCompare(String(b.name||'').trim(),'es',{sensitivity:'base'}));
   $('mClientCount').textContent = `${state.clients.length} clientes`;
-  $('mClientList').innerHTML = rows.length ? rows.map(c => { const invs = state.invoices.filter(i => i.clientId === c.id), fol = state.followups.filter(f => f.clientId === c.id); return `<div class="row-card"><div class="top"><div><h4>${esc(c.name || 'Cliente')}</h4><p>${esc(c.phone || '')} ${c.email ? '· ' + esc(c.email) : ''}</p></div><span class="badge">${invs.length} fac.</span></div><p>${esc(c.address || c.city || '')}</p><div class="actions"><button data-new-invoice-client="${esc(c.id)}" type="button">Facturar</button><button data-client-history="${esc(c.id)}" type="button">Historial</button>${phoneLink(c) ? `<a href="${phoneLink(c)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<span class="badge">${fol.length} seg.</span></div></div>`; }).join('') : '<div class="empty">Sin clientes.</div>';
+  $('mClientList').innerHTML = rows.length ? rows.map(c => { const invs = state.invoices.filter(i => i.clientId === c.id), fol = state.followups.filter(f => f.clientId === c.id); return `<div class="row-card"><div class="top"><div><h4>${esc(c.name || 'Cliente')}</h4><p>${esc(c.phone || '')} ${c.email ? '· ' + esc(c.email) : ''}</p></div><span class="badge">${invs.length} fac.</span></div><p>${esc(c.address || c.city || '')}</p>${c.oasisServiceRequest ? `<details><summary>Ver solicitud de Oasis</summary><p>${esc(c.notes||serviceRequestNotes(c.oasisServiceRequest)).replace(/\n/g,'<br>')}</p></details>` : ''}<div class="actions"><button data-new-invoice-client="${esc(c.id)}" type="button">Facturar</button><button data-client-history="${esc(c.id)}" type="button">Historial</button>${phoneLink(c) ? `<a href="${phoneLink(c)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<span class="badge">${fol.length} seg.</span></div></div>`; }).join('') : '<div class="empty">Sin clientes.</div>';
 }
 function renderHistory(){
   const q = String($('mHistorySearch')?.value || '').toLowerCase();
