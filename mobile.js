@@ -2,8 +2,8 @@ import { parseServiceRequest, exportServiceRequest, serviceRequestNotes, findReq
 import { inventoryQuantity, inventoryCents, consumeStock } from './inventory.js?v=1';
 import {invoicePaymentFilter} from './cash-ledger.js?v=130';
 import { maintenanceReminder } from './client-outreach.js?v=149';
-import { laborOptions } from './invoice-labor.js?v=4';
-import { laborToday, renderInvoiceLabor } from './labor-report.js?v=2';
+import { laborOptions } from './invoice-labor.js?v=5';
+import { laborToday, renderInvoiceLabor } from './labor-report.js?v=3';
 import { shortDocumentLink } from './document-links.js?v=132';
 import { nextInvoiceNumber } from './invoice-number.js?v=132';
 import { searchClients, normalizeClientSearch } from './client-search.js?v=126';
@@ -15,7 +15,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from
 import { getFirestore, collection, doc, getDoc, getDocsFromServer, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v152';
+const APP_VERSION = 'v153';
 let importedRequest = null;
 let deferredInstallPrompt = null;
 let updateWaiting = null;

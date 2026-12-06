@@ -1,7 +1,7 @@
 import { inventoryQuantity, inventoryCents, receiveStock, consumeStock } from './inventory.js?v=1';
 import {billingRankYears, customerBillingRank} from './client-billing-rank.js?v=1';
-import { classifyInvoiceLabor, laborCategories, laborOptions } from './invoice-labor.js?v=4';
-import { laborToday, renderInvoiceLabor } from './labor-report.js?v=2';
+import { classifyInvoiceLabor, laborCategories, laborOptions } from './invoice-labor.js?v=5';
+import { laborToday, renderInvoiceLabor } from './labor-report.js?v=3';
 import { maintenanceReminder, clientRecoveryInfo, showRecoveryDialog, showPortalInviteDialog } from './client-outreach.js?v=149';
 import { numericPurchaseNumber, nextPurchaseSequence, purchaseOrderHtml } from './purchase-order.js?v=137';
 import { shortDocumentLink } from './document-links.js?v=132';

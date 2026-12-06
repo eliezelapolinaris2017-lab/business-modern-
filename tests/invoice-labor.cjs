@@ -20,10 +20,26 @@ const assert = require('node:assert/strict');
     { date: '2026-11-20', status: 'Pagada' }
   ], '2026-11');
   assert.equal(report.total, 42020);
-  assert.deepEqual(report.categories, { installation: 24000, maintenance: 7515, electrical: 4005, domestic: 5000, other: 1500 });
+  assert.deepEqual(report.categories, { installation: 24000, maintenance: 7515, electrical: 4005, domestic: 5000, technicalVisit: 0, other: 1500 });
   assert.deepEqual(report.rows.map(row => row.invoice.id), ['mixed']);
   assert.match(laborOptions('electrical'), /value="electrical" selected/);
-  assert.equal(Object.keys(laborCategories).length, 5);
+  assert.equal(laborCategories.technicalVisit, 'Visitas técnicas');
+  assert.match(laborOptions('technicalVisit'), /value="technicalVisit" selected/);
+  const visits = [
+    { laborCategory: 'technicalVisit', description: 'Diagnóstico', price: 75, discount: 10 },
+    { laborCategory: 'other', description: 'Visita técnica', price: 75 },
+    { description: 'Servicio de Visita Tecnica para diagnóstico', price: 65 },
+    { description: 'Otro servicio', price: 400 },
+    { laborCategory: 'other', description: 'Visita técnica + mantenimiento', price: 500 },
+    { laborCategory: 'maintenance', description: 'Visita técnica', price: 60 },
+    { description: 'Visita técnica', inventoryItemId: 'material', price: 50 }
+  ];
+  const historical = summarizeInvoiceLabor([{ date: '2026-11-23', items: visits }], '2026-11');
+  assert.equal(historical.categories.technicalVisit, 20500);
+  assert.equal(historical.categories.maintenance, 6000);
+  assert.equal(historical.categories.other, 50000);
+  assert.equal(historical.rows[0].lines[1].category, 'technicalVisit');
+  assert.equal(visits[1].laborCategory, 'other');
   console.log('PASS labor report: categories, invoice month, line discounts, cents, and exclusion of IVU, unclassified lines, drafts and cancellations');
 })().catch(error => {
   console.error(error);

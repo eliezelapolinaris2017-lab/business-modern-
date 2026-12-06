@@ -21,6 +21,13 @@ const assert = require('node:assert/strict');
   assert.equal(filterLaborRows(rows, 'rivera', 'installation').length, 0);
   assert.equal(filterLaborRows(rows, '', '').length, 2);
 
+  const visits = summarizeInvoiceLabor([{ ...invoices[0], items: [
+    { description: 'Visita técnica', price: 75, laborCategory: 'other' },
+    { description: 'Mantenimiento', price: 50, laborCategory: 'maintenance' }
+  ] }], '2026-11');
+  assert.equal(filterLaborRows(visits.rows, '', 'technicalVisit')[0].cents, 7500);
+  assert.equal(filterLaborRows(visits.rows, '', 'other').length, 0);
+
   const leapFebruary = laborPeriods('monthly', '2024')[1];
   assert.equal(leapFebruary.end, '2024-02-29');
   const firstWeek = laborPeriods('weekly', '2026')[0];
@@ -39,6 +46,7 @@ const assert = require('node:assert/strict');
   renderInvoiceLabor(root, invoices, '2026-11-24', money, escape, invoice => invoice.status, id => { currentInvoice = id; });
   assert.match(parts.summary.innerHTML, /\$350\.00/);
   assert.match(parts.categories.innerHTML, /Labor de instalación/);
+  assert.match(parts.categories.innerHTML, /Visitas técnicas/);
   assert.match(parts.results.innerHTML, /García &lt;Co>/);
   assert.doesNotMatch(parts.results.innerHTML, /Materiales/);
   parts.category.value = 'installation';
