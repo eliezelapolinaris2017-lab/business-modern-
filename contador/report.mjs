@@ -55,6 +55,16 @@ export function buildAccountingReport(data, month) {
     supplier:supplier(row), date:date(row.date), amount:cents(row.amount),
     method:methods.includes(row.method) ? row.method : 'Otro'
   }));
+  const stripePayments = data.payments.filter(inMonth).filter(invoicePaymentFilter(data.invoices))
+    .filter(row => row.sourceType === 'stripe-reconciliation');
+  const stripeKnownFees = stripePayments.filter(row => Number.isSafeInteger(row.stripeFeeCents));
+  const stripeGross = stripePayments.reduce((total, row) => total + cents(row.amount), 0);
+  const stripeFees = stripeKnownFees.reduce((total, row) => total + row.stripeFeeCents, 0);
+  const stripeSummary = stripePayments.length ? {
+    count:stripePayments.length, gross:stripeGross, fees:stripeFees,
+    missingFees:stripePayments.length - stripeKnownFees.length,
+    net:stripeKnownFees.length === stripePayments.length ? stripeGross - stripeFees : null
+  } : null;
   const ledger = buildCashLedger(data, month + '-01');
   const monthlyCash = ledger.rows.filter(inMonth);
   const cashIn = monthlyCash.filter(row => row.type === 'Ingreso').reduce((total, row) => total + row.signedCents, 0);
@@ -65,7 +75,7 @@ export function buildAccountingReport(data, month) {
     address:String(profile.address || ''), phone:String(profile.phone || ''),
     email:String(profile.email || ''), web:String(profile.web || '')
   };
-  return {month, purchaseCompany, laborSummary, laborTotal:labor.total, invoices, purchases, contracts, supplierPayments, totals:{
+  return {month, purchaseCompany, stripeSummary, laborSummary, laborTotal:labor.total, invoices, purchases, contracts, supplierPayments, totals:{
     invoiced:sum(invoices, 'total'), invoicedBeforeTax:sum(invoices, 'netRevenue'),
     collected:data.payments.filter(invoicePaymentFilter(data.invoices)).filter(inMonth).reduce((total, row) => total + cents(row.amount), 0),
     purchased:sum(purchases, 'total'), paidToSuppliers:sum(supplierPayments, 'amount'),

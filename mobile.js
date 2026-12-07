@@ -1,3 +1,4 @@
+import { setupMobileStripe } from './mobile-stripe.js?v=1';
 import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
 import { parseServiceRequest, exportServiceRequest, serviceRequestNotes, findRequestClient, requestPhone, acceptedOasisRewards } from './service-request-import.js?v=2';
 import { inventoryQuantity, inventoryCents, consumeStock } from './inventory.js?v=1';
@@ -16,7 +17,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from
 import { getFirestore, collection, doc, getDoc, getDocsFromServer, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v155';
+const APP_VERSION = 'v156';
 let importedRequest = null;
 let deferredInstallPrompt = null;
 let updateWaiting = null;
@@ -306,11 +307,14 @@ async function saveMobileFollowup(e){
 }
 
 
+const mobileStripe=setupMobileStripe({db,auth,projectId:firebaseConfig.projectId,state,money,esc,
+  collection,doc,runTransaction,getDocsFromServer,serverTimestamp,refresh:renderAll});
 setupPwaInstall();
 onAuthStateChanged(auth, async user => {
   unsub.forEach(fn => fn()); unsub = [];
   mobilePortalPublisher.reset();mobilePortalLoaded.clear();
   COLS.forEach(c=>state[c]=[]);
+  mobileStripe.reset();
   clearMobileRequest();
   $('mClientForm').reset();
   mobileInventory=[];
@@ -1333,6 +1337,7 @@ document.addEventListener('click',e=>{
 });
 let agendaFilter='next';
 function renderMobileTools(){
+  mobileStripe.render();
   const now=today(),end=plusDays(7);
   const services=sorted(state.services).filter(s=>!['Completado','Completada','Cancelado','Cancelada','Facturado'].includes(s.status||s.fields?.[3]||'')).filter(s=>agendaFilter==='today'?s.date===now:agendaFilter==='overdue'?s.date&&s.date<now:s.date>=now&&s.date<=end).reverse();
   $('mAgendaList').innerHTML=services.length?services.map(s=>{const c=clientBy(s.clientId),address=c.address||c.city;return `<article class="row-card"><div class="top"><div><h4>${esc(s.clientName||c.name||'Cliente')}</h4><p>${esc(s.title||s.serviceType||'Servicio')}</p></div>${statusBadge(s.status||'Pendiente')}</div><p>${esc(s.date||'Sin fecha')} ${esc(s.time||'')}</p><p>${esc(address||'Sin dirección')}</p><div class="actions">${address?`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}" target="_blank" rel="noopener">Ver ruta</a>`:''}<button data-new-invoice-client="${esc(c.id||'')}" type="button">Facturar cliente</button></div></article>`;}).join(''):'<div class="empty">No hay trabajos en este periodo.</div>';
