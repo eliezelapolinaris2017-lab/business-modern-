@@ -56,3 +56,12 @@ assert.deepEqual([
   {date:'2026-11-25', number:'2'},
   {date:'2026-11-25', number:'10'}
 ].sort(newestFirst).map(row => row.number), ['10','2','99']);
+
+const stripePayment = {id:'stripe_ch_test', invoiceId:'one', date, amount:50, sourceType:'stripe-reconciliation',
+  stripeFeeCents:142, stripeChargeId:'ch_TEST_PRIVATE'};
+const stripeMonth = buildAccountingReport({...data, payments:[stripePayment]}, '2026-11');
+assert.deepEqual(stripeMonth.stripeSummary, {count:1,gross:5000,fees:142,missingFees:0,net:4858});
+assert.equal(stripeMonth.totals.collected, 5000);
+assert.doesNotMatch(JSON.stringify(stripeMonth), /ch_TEST_PRIVATE/);
+const withoutFee=buildAccountingReport({...data, payments:[{...stripePayment,stripeFeeCents:null}]}, '2026-11');
+assert.equal(withoutFee.stripeSummary.net, null);

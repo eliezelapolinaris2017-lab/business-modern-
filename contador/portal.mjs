@@ -8,7 +8,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js';
 import {firebaseConfig} from '../firebase-config.js';
 import {cashDate} from '../cash-ledger.js';
-import {buildAccountingReport, newestFirst, validMonth} from './report.mjs?v=5';
+import {buildAccountingReport, newestFirst, validMonth} from './report.mjs?v=6';
 import {purchaseOrderHtml} from '../purchase-order.js?v=137';
 
 const params = new URLSearchParams(location.search);
@@ -248,6 +248,14 @@ function renderReport(report) {
     metrics.append(card);
   }
   container.append(metrics, element('p', 'La facturación menos compras excluye otros gastos. El resultado de caja usa los movimientos registrados en Nexus Suite.'));
+  if (report.stripeSummary) {
+    const stripe = report.stripeSummary;
+    renderTable(container, 'Cobros conciliados de Stripe', [
+      {item:'Cobrado al cliente', amount:money(stripe.gross)},
+      {item:'Comisiones registradas', amount:money(stripe.fees)},
+      {item:'Neto después de comisiones', amount:stripe.net === null ? 'Pendiente de comisiones' : money(stripe.net)}
+    ], [['Concepto', row => row.item], ['Importe', row => row.amount]]);
+  }
   if (report.laborSummary) {
     renderTable(container, 'Ganancias de labor · ' + money(report.laborTotal), report.laborSummary, [
       ['Tipo de trabajo', row => row.label], ['Labor facturada', row => money(row.amount)]
