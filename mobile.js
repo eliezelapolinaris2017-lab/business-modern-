@@ -1,4 +1,5 @@
-import { parseServiceRequest, exportServiceRequest, serviceRequestNotes, findRequestClient, requestPhone } from './service-request-import.js?v=1';
+import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
+import { parseServiceRequest, exportServiceRequest, serviceRequestNotes, findRequestClient, requestPhone, acceptedOasisRewards } from './service-request-import.js?v=2';
 import { inventoryQuantity, inventoryCents, consumeStock } from './inventory.js?v=1';
 import {invoicePaymentFilter} from './cash-ledger.js?v=130';
 import { maintenanceReminder } from './client-outreach.js?v=149';
@@ -15,7 +16,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from
 import { getFirestore, collection, doc, getDoc, getDocsFromServer, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v153';
+const APP_VERSION = 'v155';
 let importedRequest = null;
 let deferredInstallPrompt = null;
 let updateWaiting = null;
@@ -161,6 +162,18 @@ document.addEventListener('click', async e => {
     if(!empty) invoiceLines.push(line);
     renderInvoiceLines();
     $('mInvoiceLines').lastElementChild.querySelector('[data-line-field="laborCategory"]').focus();
+    return;
+  }
+  if(e.target.closest('#mAddRewards')){
+    try{
+      if(editingInvoiceId)throw Error('Usa esta opción en una factura nueva.');
+      const c=clientBy($('mInvClient').value),s=rewardsState(c,state.invoices,state.payments,rewardsToday());
+      if(invoiceLines.some(l=>String(l.description||'').startsWith('Oasis Rewards ·')))throw Error('Ya añadiste las partidas de fidelidad.');
+      const lines=rewardsAsk(s);if(!lines.length)return;
+      invoiceLines=invoiceLines.filter(l=>String(l.description||'').trim()||Number(l.price));
+      invoiceLines.push(...lines.map(l=>({...newLine(l.description,l.qty,l.price),laborCategory:l.laborCategory})));
+      $('mInvType').value='Mantenimiento';renderInvoiceLines();
+    }catch(err){showMobileNotice(err.message,'warn');}
     return;
   }
   const add = e.target.closest('#mAddLine'); if(add){ invoiceLines.push(newLine('',1,0)); renderInvoiceLines(); return; }
@@ -366,7 +379,7 @@ function clearMobileRequest(){
   $('mRequestImportPanel').open=false;
 }
 
-function reviewMobileRequest(){
+async function reviewMobileRequest(){
   const status=$('mRequestImportStatus');
   $('mRequestImportExport').hidden=true;
   try{
@@ -377,6 +390,18 @@ function reviewMobileRequest(){
       $('mClientSearch').value=existing.name||data.phone;
       renderClients();
       status.textContent='Ya existe un cliente con ese contacto: '+(existing.name||'cliente registrado')+'.';
+      if(acceptedOasisRewards(data) && !existing.oasisRewards && confirm('¿Registrar la aceptación de Oasis Rewards en el expediente existente de '+(existing.name||'este cliente')+'?')){
+        const owner=uid();
+        const ref=doc(colRef('clients'),existing.id);
+        await runTransaction(db,async tx=>{
+          const snap=await tx.get(ref);
+          if(!snap.exists() || uid()!==owner)throw Error('El expediente ya no está disponible.');
+          const stored=snap.data();
+          if(![stored.phone,stored.whatsapp].some(v=>requestPhone(v)===requestPhone(data.phone)))throw Error('Verifica el teléfono antes de vincular la inscripción.');
+          if(!stored.oasisRewards)tx.update(ref,{oasisRewards:rewardsEnrollment(),updatedAt:serverTimestamp()});
+        });
+        status.textContent='Inscripción de Oasis Rewards registrada en el expediente existente.';
+      }
       return;
     }
     const inputs=[...Object.values(requestClientFields),'mClientNotes','mClientTag'];
@@ -408,6 +433,10 @@ async function addMobileRequestClient(payload){
   return ref;
 }
 
+function rewardsEnrollment(){
+  return {program:'Oasis Rewards',termsVersion:'2026-12-07',source:'questionnaire-whatsapp',status:'pending_first_visit',completedVisits:0,acceptedAt:serverTimestamp()};
+}
+
 async function saveMobileClient(e){
   e.preventDefault();
   const name = $('mClientName')?.value?.trim();
@@ -423,6 +452,7 @@ async function saveMobileClient(e){
     notes: $('mClientNotes')?.value?.trim() || '',
     sourceType: importedRequest ? 'oasis-service-request' : 'mobile',
     ...(importedRequest ? {oasisServiceRequest: importedRequest} : {}),
+    ...(acceptedOasisRewards(importedRequest) ? {oasisRewards: rewardsEnrollment()} : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   };
@@ -646,11 +676,15 @@ function renderFollowups(){
   if(currentFilter === 'maint') rows = rows.filter(f => String(f.type || '').toLowerCase().includes('mant'));
   $('mFollowupList').innerHTML = rows.length ? rows.map(followCard).join('') : '<div class="empty">Sin seguimientos para este filtro.</div>';
 }
+const rewardsToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Puerto_Rico',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+function rewardsMobileLink(c,s){const link=phoneLink(c);return link?link+'?text='+encodeURIComponent(maintenanceReminder(c.name,(state.profile||{}).confirmafyCalendarUrl,s.review)):'';}
+function rewardsMobileBadge(c){const s=rewardsState(c,state.invoices,state.payments,rewardsToday());return '<p><span class="badge">Oasis Rewards</span> · '+esc(s.level)+' · '+s.visits+' visitas pagadas · '+(s.review?'Revisión requerida':'Próxima visita: $'+s.low+' / $'+s.high)+'</p>';}
 function renderClients(){
+  const rw=$('mRewardsDashboard');if(rw){const open=rw.querySelector('details')?.open;rw.innerHTML=rewardsDashboard(state.clients,state.invoices,state.payments,rewardsToday(),esc,rewardsMobileLink);if(open)rw.querySelector('details').open=true;}
   const q = String($('mClientSearch')?.value || '').toLowerCase();
   const rows = state.clients.filter(c => [c.name,c.phone,c.email,c.address].join(' ').toLowerCase().includes(q)).sort((a,b)=>String(a.name||'').trim().localeCompare(String(b.name||'').trim(),'es',{sensitivity:'base'}));
   $('mClientCount').textContent = `${state.clients.length} clientes`;
-  $('mClientList').innerHTML = rows.length ? rows.map(c => { const invs = state.invoices.filter(i => i.clientId === c.id), fol = state.followups.filter(f => f.clientId === c.id); return `<div class="row-card"><div class="top"><div><h4>${esc(c.name || 'Cliente')}</h4><p>${esc(c.phone || '')} ${c.email ? '· ' + esc(c.email) : ''}</p></div><span class="badge">${invs.length} fac.</span></div><p>${esc(c.address || c.city || '')}</p>${c.oasisServiceRequest ? `<details><summary>Ver solicitud de Oasis</summary><p>${esc(c.notes||serviceRequestNotes(c.oasisServiceRequest)).replace(/\n/g,'<br>')}</p></details>` : ''}<div class="actions"><button data-new-invoice-client="${esc(c.id)}" type="button">Facturar</button><button data-client-history="${esc(c.id)}" type="button">Historial</button>${phoneLink(c) ? `<a href="${phoneLink(c)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<span class="badge">${fol.length} seg.</span></div></div>`; }).join('') : '<div class="empty">Sin clientes.</div>';
+  $('mClientList').innerHTML = rows.length ? rows.map(c => { const invs = state.invoices.filter(i => i.clientId === c.id), fol = state.followups.filter(f => f.clientId === c.id); return `<div class="row-card"><div class="top"><div><h4>${esc(c.name || 'Cliente')}</h4><p>${esc(c.phone || '')} ${c.email ? '· ' + esc(c.email) : ''}</p></div><span class="badge">${invs.length} fac.</span></div><p>${esc(c.address || c.city || '')}</p>${c.oasisRewards ? rewardsMobileBadge(c) : ''}${c.oasisServiceRequest ? `<details><summary>Ver solicitud de Oasis</summary><p>${esc(c.notes||serviceRequestNotes(c.oasisServiceRequest)).replace(/\n/g,'<br>')}</p></details>` : ''}<div class="actions"><button data-new-invoice-client="${esc(c.id)}" type="button">Facturar</button><button data-client-history="${esc(c.id)}" type="button">Historial</button>${phoneLink(c) ? `<a href="${phoneLink(c)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<span class="badge">${fol.length} seg.</span></div></div>`; }).join('') : '<div class="empty">Sin clientes.</div>';
 }
 function renderHistory(){
   const q = String($('mHistorySearch')?.value || '').toLowerCase();

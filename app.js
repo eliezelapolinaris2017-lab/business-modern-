@@ -1,3 +1,4 @@
+import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
 import { inventoryQuantity, inventoryCents, receiveStock, consumeStock } from './inventory.js?v=1';
 import {billingRankYears, customerBillingRank} from './client-billing-rank.js?v=1';
 import { classifyInvoiceLabor, laborCategories, laborOptions } from './invoice-labor.js?v=5';
@@ -2674,6 +2675,18 @@ function bindInvoiceEditor(guided=false){
       );
     });
   };
+  const rewardsBtn=$('edit_addRewards');
+  if(rewardsBtn)rewardsBtn.onclick=()=>{
+    try{
+      const c=clientBy($('edit_invoice_clientId')?.value),s=rewardsState(c,state.invoices,state.payments,rewardsToday());
+      const rows=readInvoiceEditorItems();
+      if(rows.some(l=>String(l.description||'').startsWith('Oasis Rewards ·')))throw Error('Ya añadiste las partidas de fidelidad.');
+      const lines=rewardsAsk(s);if(!lines.length)return;
+      const box=$('editInvoiceItemsBox');
+      [...box.querySelectorAll('[data-invoice-edit-line]')].filter(row=>!row.querySelector('.invoice-edit-desc')?.value.trim()&&!Number(row.querySelector('.invoice-edit-price')?.value)).forEach(row=>row.remove());
+      box.insertAdjacentHTML('beforeend',invoiceEditorItemsHtml(lines,true));bindInvoiceEditor(true);
+    }catch(err){alert(err.message);}
+  };
   const addBtn=$('edit_addInvoiceLine');
   if(addBtn) addBtn.onclick=()=>{
     const box=$('editInvoiceItemsBox'); if(!box)return;
@@ -3111,7 +3124,7 @@ function newInvoiceWizardHtml(inv,items){
   </section>
   <section data-invoice-step hidden>
     <div class="wizard-section-head"><h3 tabindex="-1">Partidas</h3><button id="edit_addInvoiceLine" type="button">+ Añadir partida</button></div>
-    <div id="editInvoiceItemsBox" class="wizard-items">${invoiceEditorItemsHtml(items,true)}</div>
+    <button id="edit_addRewards" type="button">+ Mantenimiento Oasis Rewards</button><div id="editInvoiceItemsBox" class="wizard-items">${invoiceEditorItemsHtml(items,true)}</div>
     <button id="invoiceMaterialsOpen" type="button">+ Añadir material</button>
     <div id="invoiceMaterialsList"></div><div id="invoiceMaterialsFields"></div>
     <label class="wizard-tax">IVU %<input id="edit_invoice_taxPercent" type="number" min="0" step="0.01" value="${esc(profile().tax??0)}"></label>
@@ -4255,11 +4268,14 @@ function v66BindToolbar(module){
   bindImmediate(module+'From','from'); bindImmediate(module+'To','to'); bindImmediate(module+'Status','status');
   document.querySelectorAll(`[data-clear-module-filter="${module}"]`).forEach(b=>b.onclick=()=>{state.moduleFilters[followupFilterKey(module)]={q:'',from:'',to:'',status:'all'};tables();});
 }
+const rewardsToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Puerto_Rico',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+function rewardsDesktopLink(c,s){const digits=String(c.phone||c.whatsapp||'').replace(/\D/g,'');const phone=digits.length===10?'1'+digits:digits;if(!/^1\d{10}$/.test(phone))return '';return 'https://wa.me/'+phone+'?text='+encodeURIComponent(maintenanceReminder(c.name,profile().confirmafyCalendarUrl,s.review));}
 function v66RenderClients(){
   const box=$('clientsTable'); if(!box) return;
   const rows=v66ApplyModuleFilter(state.clients,'clients').filter(c=>state.clientRecoveryFilter!=='recover'||clientRecoveryInfo(c,state.services).eligible).slice().sort((a,b)=>String(a.name||'').trim().localeCompare(String(b.name||'').trim(),'es',{sensitivity:'base'}));
   box.innerHTML=v66Toolbar('clients','Buscar clientes','Nombre, teléfono, email, dirección, ciudad o etiqueta...',state.clients,{dates:false,status:false})+
     table(['Cliente','Contacto','Etiquetas','Historial','Acción'],rows.map(c=>{const cs=clientSummary(c);return `<tr><td><b>${esc(c.name)}</b><br><span class="muted">${esc(c.email)} · ${esc(c.city)}</span><br>${clientTagHtml(c)}</td><td>${esc(c.phone)}<br><span class="muted">${esc(c.altName||'')} ${c.altPhone?'· '+esc(c.altPhone):''}</span></td><td>${clientTagHtml(c)||'<span class="muted">Sin etiquetas</span>'}</td><td><b>${cs.assets}</b> activos · <b>${cs.services}</b> servicios<br><span class="muted">Balance ${money(cs.balance)}</span><br><span class="muted">${esc(clientRecoveryInfo(c,state.services).reason)}${c.lastRecoveryPreparedAt?' · Recordatorio preparado: '+esc(String(c.lastRecoveryPreparedAt).slice(0,10)):''}</span></td><td><div class="actions"><button data-client-summary="${c.id}" type="button">Ver historial</button><button data-client-recovery="${c.id}" type="button">Recordar servicio</button><button data-client-portal="${c.id}" type="button">Compartir portal</button>${action('clients',c.id)}</div></td></tr>`;}));
+  box.insertAdjacentHTML('afterbegin',rewardsDashboard(state.clients,state.invoices,state.payments,rewardsToday(),esc,rewardsDesktopLink));
   box.querySelector('.search-toolbar, .module-toolbar')?.classList.add('client-outreach-toolbar');
   box.insertAdjacentHTML('afterbegin',`<div class="client-recovery-filter"><label>Mostrar <select id="clientRecoveryFilter"><option value="all" ${state.clientRecoveryFilter!=='recover'?'selected':''}>Todos los clientes</option><option value="recover" ${state.clientRecoveryFilter==='recover'?'selected':''}>Por recuperar</option></select></label><span class="muted">Inactivos, 6+ meses sin servicio o sin servicios completados · ${rows.length} clientes</span></div>`);
   $('clientRecoveryFilter').onchange=e=>{state.clientRecoveryFilter=e.target.value;tables();};

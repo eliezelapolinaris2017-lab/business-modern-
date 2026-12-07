@@ -22,7 +22,8 @@ const fields = [
   ['voltage', 'Voltaje del equipo', 'Unit voltage'],
   ['installationType', 'Tipo de instalación', 'Installation type'],
   ['sameProperty', 'Misma propiedad', 'Same property'],
-  ['details', 'Detalles', 'Details']
+  ['details', 'Detalles', 'Details'],
+  ['oasisRewards', 'Oasis Rewards']
 ];
 
 const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '')
@@ -82,4 +83,9 @@ export function findRequestClient(clients, phone, email) {
   return clients.find(client =>
     (digits && [client.phone, client.whatsapp].some(value => requestPhone(value) === digits)) ||
     (address && String(client.email || '').trim().toLowerCase() === address)) || null;
+}
+
+// Only explicit acceptance from the bilingual questionnaire counts as consent.
+export function acceptedOasisRewards(data) {
+  return ['si, acepto las condiciones y deseo participar','yes, i accept the terms and wish to join'].includes(normalize(String(data?.oasisRewards || '')));
 }

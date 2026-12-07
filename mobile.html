@@ -128,7 +128,7 @@
 
         <div class="mobile-card">
           <div class="section-row"><h3>Partidas de la factura</h3><button id="mAddLabor" type="button">+ Añadir labor</button></div>
-          <div id="mInvoiceLines" class="invoice-lines"></div>
+          <button id="mAddRewards" type="button" class="ghost-btn">+ Mantenimiento Oasis Rewards</button><div id="mInvoiceLines" class="invoice-lines"></div>
           <div class="two-col"><button id="mAddLine" class="ghost-btn" type="button">+ Añadir partida</button><button id="mAddDiscount" class="ghost-btn" type="button">− Añadir descuento</button></div>
         </div>
 
@@ -237,7 +237,7 @@
       <div class="mobile-card">
         <div class="section-row"><h3>Clientes</h3><span id="mClientCount" class="muted"></span></div>
         <input id="mClientSearch" class="search" type="search" placeholder="Buscar cliente, teléfono o email" />
-        <div id="mClientList" class="mobile-list"></div>
+        <div id="mRewardsDashboard"></div><div id="mClientList" class="mobile-list"></div>
       </div>
     </section>
 
@@ -281,7 +281,7 @@
   </main>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script type="module" src="mobile.js?v=153-visitas-tecnicas"></script>
+  <script type="module" src="mobile.js?v=155-rewards"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?v=153').catch(()=>{}));
