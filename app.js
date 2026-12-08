@@ -1,4 +1,4 @@
-import { setupMobileStripe } from './mobile-stripe.js?v=3';
+import { setupMobileStripe } from './mobile-stripe.js?v=4';
 import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
 import { inventoryQuantity, inventoryCents, receiveStock, consumeStock } from './inventory.js?v=1';
 import {billingRankYears, customerBillingRank} from './client-billing-rank.js?v=1';
@@ -1595,6 +1595,7 @@ function renderPaymentWizard(form,supplier){
   const focused=form.contains(document.activeElement)?document.activeElement.id:'';
   const values=Object.fromEntries([...form.querySelectorAll('input,select')].map(field=>[field.id,field.value]));
   const methods=['ATH Móvil','Stripe','PayPal','Transferencia','Cheque','Efectivo','Tarjeta'].map(x=>({value:x,label:x}));
+  if(!supplier)$('stripePanelParking').append($('mStripePanel'));
   form.innerHTML=`
     <ol class="invoice-steps wide" aria-label="Pasos">
       ${[firstStep,'Datos del pago','Revisar y guardar'].map((label,index)=>`<li><span>${index+1}</span>${label}</li>`).join('')}
@@ -1606,10 +1607,13 @@ function renderPaymentWizard(form,supplier){
     </div>
     <div class="payment-wizard-panel wide" data-payment-step="1">
       <h3 class="wide">Datos del pago</h3>
-      ${input('Fecha',prefix+'Date','date',reportLocalDate())}
       ${select('Método',prefix+'Method',methods)}
-      ${input('Monto',prefix+'Amount','number')}
-      ${input('Nota (opcional)',prefix+'Note','text','','wide')}
+      <div class="payment-wizard-panel wide" data-payment-manual>
+        ${input('Fecha',prefix+'Date','date',reportLocalDate())}
+        ${input('Monto',prefix+'Amount','number')}
+        ${input('Nota (opcional)',prefix+'Note','text','','wide')}
+      </div>
+      ${supplier?'':'<div class="wide" data-payment-stripe></div>'}
     </div>
     <div class="wide payment-wizard-review" data-payment-step="2" aria-live="polite"></div>
     <div class="edit-actions payment-wizard-actions">
@@ -1631,12 +1635,24 @@ function renderPaymentWizard(form,supplier){
     syncSupplierPurchaseOptions();
     if([...$('spPurchase').options].some(option=>option.value===values.spPurchase))$('spPurchase').value=values.spPurchase;
   }
+  if(!supplier)form.querySelector('[data-payment-stripe]').append($('mStripePanel'));
   const step=$(targetId).value&&(!supplier||!values.spPurchase||$('spPurchase').value)?Number(form.dataset.step||0):0;
   showPaymentStep(form,step);
   if(focused)$(focused)?.focus({preventScroll:true});
 }
 
 function showPaymentStep(form,step){
+  const stripe=form.id==='paymentForm' && $('pMethod').value==='Stripe';
+  if(form.id==='paymentForm'){
+    const stripePanel=$('mStripePanel');
+    const visible=stripe && step===1;
+    const manual=form.querySelector('[data-payment-manual]');
+    manual.hidden=stripe;
+    manual.querySelectorAll('input').forEach(field=>{field.disabled=stripe;});
+    stripePanel.parentElement.hidden=!visible;
+    stripePanel.open=visible;
+    if(visible)desktopStripe.render();
+  }
   form.dataset.step=step;
   form.querySelectorAll('[data-payment-step]').forEach(panel=>{panel.hidden=Number(panel.dataset.paymentStep)!==step;});
   form.querySelectorAll('.invoice-steps li').forEach((item,index)=>{
@@ -1651,12 +1667,13 @@ function showPaymentStep(form,step){
   const supplier=form.id==='supplierPaymentForm';
   const prefix=supplier?'sp':'p';
   const selected=$(supplier?'spSupplier':'pInvoice').selectedOptions[0]?.textContent;
-  const amount=Number($(prefix+'Amount').value);
+  const stripePayment=stripe?desktopStripe.getPayment($('pStripeCharge')?.value):null;
+  const amount=stripePayment?stripePayment.amount/100:Number($(prefix+'Amount').value);
   const purchase=supplier?$('spPurchase').selectedOptions[0]?.textContent:'';
   const allocations=supplier&&!$('spPurchase').value?allocationsForGeneralPayment($('spSupplier').value,amount):[];
   const rows=[
     [supplier?'Suplidor':'Factura',selected],
-    ['Fecha del pago',$(prefix+'Date').value],
+    ['Fecha del pago',stripePayment?.date || $(prefix+'Date').value],
     ['Método',$(prefix+'Method').value],
     ['Monto',money(amount)]
   ];
@@ -1666,13 +1683,18 @@ function showPaymentStep(form,step){
     const unapplied=purchaseCents(amount)-allocations.reduce((sum,entry)=>sum+purchaseCents(entry.amount),0);
     if(unapplied>0)rows.push(['Sin aplicar a compras',money(unapplied/100)]);
   }else if(supplier&&!$('spPurchase').value)rows.push(['Sin aplicar a compras',money(amount)]);
-  const note=$(prefix+'Note').value.trim();
+  if(stripePayment){
+    rows.push(['Referencia de Stripe',stripePayment.chargeId || stripePayment.intentId]);
+    if(stripePayment.fee!=null)rows.push(['Comisión',money(stripePayment.fee/100)],['Neto',money((stripePayment.amount-stripePayment.fee)/100)]);
+  }
+  const note=stripe?'':$(prefix+'Note').value.trim();
   if(note)rows.push(['Nota',note]);
   form.querySelector('[data-payment-step="2"]').innerHTML=`<h3>Revisa antes de registrar</h3>
     <dl>${rows.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
 }
 function resetPaymentWizard(form){
   form.dataset.step='0';
+  if(form.id==='paymentForm')$('stripePanelParking').append($('mStripePanel'));
   form.replaceChildren();
   renderPaymentWizard(form,form.id==='supplierPaymentForm');
   form.closest('dialog').close();
@@ -1683,7 +1705,16 @@ function movePaymentWizard(form,action){
   if(action==='back'){showPaymentStep(form,step-1);return;}
   if(step>=2)return;
   const fields=form.querySelectorAll(`[data-payment-step="${step}"] input,[data-payment-step="${step}"] select`);
-  for(const field of fields)if(!field.reportValidity())return;
+  const stripe=step===1 && form.id==='paymentForm' && $('pMethod').value==='Stripe';
+  if(stripe && !$('pStripeCharge')?.value){
+    $('mStripeStatus').textContent='Selecciona un pago de Stripe para continuar.';
+    $('pStripeCharge')?.focus();
+    return;
+  }
+  for(const field of fields){
+    if(field.closest('[data-payment-stripe]') || field.disabled)continue;
+    if(!field.reportValidity())return;
+  }
   showPaymentStep(form,step+1);
   const nextPanel=form.querySelector(`[data-payment-step="${step+1}"]`);
   (nextPanel.querySelector('input,select')||form.querySelector('[type="submit"]')).focus();
@@ -1699,7 +1730,14 @@ function bindPaymentWizard(form,save){
     if(action&&form.dataset.saving!=='true')movePaymentWizard(form,action);
   };
   form.onchange=event=>{
-    if(event.target.id==='pInvoice')$('pAmount').value='';
+    if(event.target.id==='pInvoice'){
+      $('pAmount').value='';
+      if($('pStripeCharge'))$('pStripeCharge').value='';
+    }
+    if(event.target.id==='pMethod'){
+      showPaymentStep(form,1);
+      if(event.target.value==='Stripe')void desktopStripe.sync();
+    }
     if(event.target.id==='spSupplier')syncSupplierPurchaseOptions();
     if(['spSupplier','spPurchase'].includes(event.target.id))$('spAmount').value='';
   };
@@ -1773,6 +1811,16 @@ async function saveGuidedPayroll(event){
 async function saveGuidedInvoicePayment(){
   const inv=state.invoices.find(x=>x.id===$('pInvoice').value);
   if(!inv||invoiceStatus(inv)==='Cancelada'){alert('Selecciona una factura activa.');return false;}
+  if($('pMethod').value==='Stripe'){
+    const payment=desktopStripe.getPayment($('pStripeCharge')?.value);
+    if(!payment){showPaymentStep($('paymentForm'),1);return false;}
+    try{await desktopStripe.apply(payment,inv.id);return true;}
+    catch(error){
+      showPaymentStep($('paymentForm'),1);
+      $('mStripeStatus').textContent=error.code?'No se pudo vincular el cobro. Verifica la conexión.':error.message;
+      return false;
+    }
+  }
   const amount=Number($('pAmount').value);
   const date=$('pDate').value;
   const method=$('pMethod').value;
@@ -2343,7 +2391,8 @@ tables=function(){__v90Tables();renderContractsTable();};
 
 const desktopStripe=setupMobileStripe({
   db,auth,projectId:firebaseConfig.projectId,state,money,esc,collection,doc,
-  runTransaction,getDocsFromServer,serverTimestamp,refresh:render
+  runTransaction,getDocsFromServer,serverTimestamp,refresh:render,
+  guidedInvoice:()=>state.invoices.find(invoice=>invoice.id===$('pInvoice')?.value)
 });
 
 function render(){
@@ -4115,7 +4164,7 @@ const portalPublisher=createPortalSyncScheduler({getState:()=>state,getOwner:()=
 function scheduleEnabledPortalSync(){portalPublisher.markAll();}
 async function load(){portalPublisher.reset();portalLoadedCollections.clear();const loadingOwner=uid();unsub.forEach(x=>x());unsub=[];const snap=await getDoc(profRef());if(uid()!==loadingOwner)return;if(!snap.exists())await setDoc(profRef(),defaultProfile());unsub.push(onSnapshot(profRef(),s=>{if(uid()!==loadingOwner)return;state.profile=s.data()||defaultProfile();scheduleEnabledPortalSync();render();employeeCommand.schedule();}));COLS.forEach(c=>unsub.push(onSnapshot(colPath(c),s=>{if(uid()!==loadingOwner)return;const rows=s.docs.map(d=>({id:d.id,...d.data()}));state[c]=HISTORY_MODULES.has(c)?sortedHistory(rows):rows;portalLoadedCollections.add(c);if(portalRequiredCollections.includes(c))portalPublisher.observe(c,state[c]);portalPublisher.flush();$('syncStatus').textContent=T('Sincronizado');render();if(['team','services','clients','assets'].includes(c))employeeCommand.schedule();},e=>{$('syncStatus').textContent=T('Firebase bloqueado');console.error(e);})));}
 let previousAccountId='';
-authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){desktopStripe.reset();employeeCommand.reset();stopPurchaseInventory?.();stopPurchaseInventory=null;currentInventoryRows=[];inventoryCatalog.clear();inventoryReceipts=null;inventoryHistoryError='';$('inventoryMovementList').replaceChildren();$('inventoryReceiptList').textContent='';$('inventoryReceiptStatus').textContent='';$('inventoryReceiptForm').reset();$('inventoryReceiptDialog').close();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
+authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){$('stripePanelParking').append($('mStripePanel'));desktopStripe.reset();employeeCommand.reset();stopPurchaseInventory?.();stopPurchaseInventory=null;currentInventoryRows=[];inventoryCatalog.clear();inventoryReceipts=null;inventoryHistoryError='';$('inventoryMovementList').replaceChildren();$('inventoryReceiptList').textContent='';$('inventoryReceiptStatus').textContent='';$('inventoryReceiptForm').reset();$('inventoryReceiptDialog').close();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
 
 /* V66 — Search Center por módulo
    Añade buscadores propios sin eliminar funciones existentes. */
