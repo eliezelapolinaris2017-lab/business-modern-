@@ -22,6 +22,7 @@ export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,
   const syncButton=$('mStripeSync');
   let rows=[];
   let syncing=false;
+  let lastSuccessfulSync=0;
 
   function render(){
     if (!panel.open) return;
@@ -123,6 +124,7 @@ export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,
         try{await apply(row,invoices[0].id);matched++;}
         catch(error){console.warn('Cobro Stripe pendiente de revisión.',error.code||'manual-review');}
       }
+      lastSuccessfulSync=Date.now();
       notice.textContent=result.rows.length+' cobros presenciales encontrados · '+matched+' vinculados automáticamente.'
         +(result.hasMore?' La consulta llegó al límite de resultados.':'');
     }catch(error){
@@ -136,7 +138,15 @@ export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,
   }
 
   syncButton.addEventListener('click',sync);
-  panel.addEventListener('toggle',render);
+  function refreshOpenPanel(){
+    if(!panel.open)return;
+    render();
+    if(Date.now()-lastSuccessfulSync>30000)void sync();
+  }
+  panel.addEventListener('toggle',refreshOpenPanel);
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden)refreshOpenPanel();
+  });
   $('mStripeCsv').addEventListener('change',async event=>{
     const file=event.target.files[0],owner=auth.currentUser?.uid;
     event.target.value='';
@@ -166,5 +176,5 @@ export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,
       if(auth.currentUser?.uid===owner)notice.textContent='No se pudo aplicar el cobro. '+(error.code?'Verifica la conexión y vuelve a intentarlo.':error.message);
     }finally{button.disabled=false;}
   });
-  return {render,reset(){rows=[];listing.replaceChildren();notice.textContent='';panel.open=false;}};
+  return {render,reset(){rows=[];lastSuccessfulSync=0;listing.replaceChildren();notice.textContent='';panel.open=false;}};
 }
