@@ -1,3 +1,4 @@
+import { setupMobileStripe } from './mobile-stripe.js?v=3';
 import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
 import { inventoryQuantity, inventoryCents, receiveStock, consumeStock } from './inventory.js?v=1';
 import {billingRankYears, customerBillingRank} from './client-billing-rank.js?v=1';
@@ -16,7 +17,7 @@ import {createEmployeeCommand} from './employee-admin.js?v=2';
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, addDoc, updateDoc, deleteDoc, getDocs, serverTimestamp, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, addDoc, updateDoc, deleteDoc, getDocs, getDocsFromServer, serverTimestamp, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -2340,7 +2341,16 @@ forms=function(){__v90Forms();renderContractForm();};
 const __v90Tables=tables;
 tables=function(){__v90Tables();renderContractsTable();};
 
-function render(){if(activeGuidedForm)return;return viewMemory.preserve(()=>renderContent());}
+const desktopStripe=setupMobileStripe({
+  db,auth,projectId:firebaseConfig.projectId,state,money,esc,collection,doc,
+  runTransaction,getDocsFromServer,serverTimestamp,refresh:render
+});
+
+function render(){
+  if(activeGuidedForm)return;
+  desktopStripe.render();
+  return viewMemory.preserve(()=>renderContent());
+}
 function renderContent(){if(state.activeView==='reports'&&$('reportWorkspace').open)renderReportOverview();if(state.activeView==='labor')renderInvoiceLabor($('labor'),state.invoices,laborToday(),money,esc,invoiceStatus,previewInvoice);document.body.dataset.industry=profile().industry;setVisuals();nav();forms();enhancePurchaseForm();bindSearchableClientFields();bindContractForm();bindServiceItems();bindQuoteItems();bindServiceProductivity();if(isTransport()){['sOrigin','sDestination','sRouteMiles','sRouteRate','sRouteBase'].forEach(id=>$(id)&&($(id).oninput=updateTransportTotal));updateTransportTotal();}kpis();renderHomePolish();tables();renderModernHome();bindDirectoryControls();plans();renderWelcomeCenter();enforceModuleView();syncPurchaseInventory();$('pageTitle').textContent=state.activeView==='dashboard'?'Inicio':T(industryTitle(state.activeView));$('pageSubtitle').textContent=state.activeView==='dashboard'?'Resumen simple de tu negocio':' ';applyLanguage();}
 async function add(c,data){if(!canCreate(c)){alert(`Límite alcanzado en plan ${plan().name}. Mejora tu plan.`);show('plans');return null;}if(c==='invoices')data={...data,number:await nextInvoiceNumber(db,uid(),state.invoices,data.date)};return await addDoc(colPath(c),{...data,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});}
 
@@ -4105,7 +4115,7 @@ const portalPublisher=createPortalSyncScheduler({getState:()=>state,getOwner:()=
 function scheduleEnabledPortalSync(){portalPublisher.markAll();}
 async function load(){portalPublisher.reset();portalLoadedCollections.clear();const loadingOwner=uid();unsub.forEach(x=>x());unsub=[];const snap=await getDoc(profRef());if(uid()!==loadingOwner)return;if(!snap.exists())await setDoc(profRef(),defaultProfile());unsub.push(onSnapshot(profRef(),s=>{if(uid()!==loadingOwner)return;state.profile=s.data()||defaultProfile();scheduleEnabledPortalSync();render();employeeCommand.schedule();}));COLS.forEach(c=>unsub.push(onSnapshot(colPath(c),s=>{if(uid()!==loadingOwner)return;const rows=s.docs.map(d=>({id:d.id,...d.data()}));state[c]=HISTORY_MODULES.has(c)?sortedHistory(rows):rows;portalLoadedCollections.add(c);if(portalRequiredCollections.includes(c))portalPublisher.observe(c,state[c]);portalPublisher.flush();$('syncStatus').textContent=T('Sincronizado');render();if(['team','services','clients','assets'].includes(c))employeeCommand.schedule();},e=>{$('syncStatus').textContent=T('Firebase bloqueado');console.error(e);})));}
 let previousAccountId='';
-authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){employeeCommand.reset();stopPurchaseInventory?.();stopPurchaseInventory=null;currentInventoryRows=[];inventoryCatalog.clear();inventoryReceipts=null;inventoryHistoryError='';$('inventoryMovementList').replaceChildren();$('inventoryReceiptList').textContent='';$('inventoryReceiptStatus').textContent='';$('inventoryReceiptForm').reset();$('inventoryReceiptDialog').close();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
+authUI();bindForms();onAuthStateChanged(auth,u=>{if((u?.uid||'')!==previousAccountId){desktopStripe.reset();employeeCommand.reset();stopPurchaseInventory?.();stopPurchaseInventory=null;currentInventoryRows=[];inventoryCatalog.clear();inventoryReceipts=null;inventoryHistoryError='';$('inventoryMovementList').replaceChildren();$('inventoryReceiptList').textContent='';$('inventoryReceiptStatus').textContent='';$('inventoryReceiptForm').reset();$('inventoryReceiptDialog').close();if(activeGuidedForm)closeGuidedForm();for(const id of ['paymentForm','supplierPaymentForm']){const form=$(id);form.replaceChildren();form.dataset.step='0';form.closest('dialog').close();}COLS.forEach(c=>state[c]=[]);state.profile=null;previousAccountId=u?.uid||'';}if(u){$('authScreen').classList.add('hidden');$('appShell').classList.remove('hidden');load();}else{portalPublisher.reset();portalLoadedCollections.clear();employeeCommand.reset();unsub.forEach(stop=>stop());unsub=[];$('authScreen').classList.remove('hidden');$('appShell').classList.add('hidden');}});
 
 /* V66 — Search Center por módulo
    Añade buscadores propios sin eliminar funciones existentes. */
