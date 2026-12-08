@@ -30,3 +30,10 @@ assert.match(stripeCanApply(invoice,noFee,[deposit]),/supera/);
 assert.match(stripeCanApply({...invoice,status:'Cancelada'}, payment,[]),/vigente/);
 assert.match(stripeCanApply(invoice,payment,[{invoiceId:invoice.id,date:payment.date,amount:50,method:'Stripe'}]),/cobro manual/);
 console.log('PASS Stripe CSV validation, referential idempotency, deposits, fee and Puerto Rico settlement date');
+
+const {decodeStripeSync}=await import('../mobile-stripe.js');
+assert.deepEqual(decodeStripeSync(200,{result:{rows:[]}}),{rows:[]});
+assert.deepEqual(decodeStripeSync(200,{data:{rows:[],hasMore:false}}),{rows:[],hasMore:false});
+assert.throws(()=>decodeStripeSync(403,{error:{status:'PERMISSION_DENIED'}}),/cuenta de Oasis/);
+assert.throws(()=>decodeStripeSync(503,{error:{status:'UNAVAILABLE'}}),/STRIPE-503/);
+assert.throws(()=>decodeStripeSync(200,{data:{}}),/STRIPE-DATOS/);
