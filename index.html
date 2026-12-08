@@ -311,7 +311,7 @@
           <div data-labor-results></div>
         </div>
       </section>
-      <section id="payments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Cobros</h2><span id="paymentsLimit" class="limit-chip"></span></div><dialog class="invoice-wizard payment-dialog" aria-labelledby="paymentFormTitle"><div class="edit-panel"><header class="edit-head"><h2 id="paymentFormTitle">Nuevo cobro</h2></header><form id="paymentForm" class="form-grid edit-form payment-wizard"></form></div></dialog><details id="mStripePanel" class="card">
+      <section id="payments" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Cobros</h2><span id="paymentsLimit" class="limit-chip"></span></div><dialog class="invoice-wizard payment-dialog" aria-labelledby="paymentFormTitle"><div class="edit-panel"><header class="edit-head"><h2 id="paymentFormTitle">Nuevo cobro</h2></header><form id="paymentForm" class="form-grid edit-form payment-wizard"></form></div></dialog><div id="stripePanelParking" hidden><details id="mStripePanel" class="card wide">
       <summary>Cobros Stripe / Tap to Pay</summary>
       <div class="form-grid">
         <div class="actions">
@@ -323,7 +323,7 @@
         <p id="mStripeStatus" role="status"></p>
         <div id="mStripePayments" class="stack"></div>
       </div>
-    </details><div id="paymentsTable"></div></div></section>
+    </details></div><div id="paymentsTable"></div></div></section>
       <section id="cashflow" class="view" hidden aria-hidden="true"><div class="card"><div class="section-head"><h2>Flujo de caja</h2><span id="cashflowLimit" class="limit-chip"></span></div><form id="cashForm" class="form-grid" data-guided-form></form><div id="cashTable"></div></div></section>
       <section id="reports" class="view" hidden aria-hidden="true">
         <div class="card report-center-card report-scroll-only report-dashboard">
@@ -377,7 +377,7 @@
   </div>
 
   <script type="module" src="payment-links.js?v=51"></script>
-  <script type="module" src="app.js?v=172-stripe"></script>
+  <script type="module" src="app.js?v=173-stripe-guided"></script>
   <script src="nexus-v2.js?v=guided-modules-115" defer></script>
 </body>
 </html>
