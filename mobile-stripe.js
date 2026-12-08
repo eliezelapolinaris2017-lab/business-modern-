@@ -1,5 +1,19 @@
 import { readStripeCsv, stripePaymentKey, stripeAlreadyApplied, stripeCanApply, stripeInvoiceBalance, stripeReference } from './stripe-tap-payments.mjs?v=1';
 
+class StripeSyncError extends Error {}
+
+export function decodeStripeSync(status,payload){
+  const code=payload?.error?.status;
+  if(code==='PERMISSION_DENIED' || status===403)throw new StripeSyncError('Firebase rechazó el acceso a Stripe. Entra con la cuenta de Oasis autorizada para los cobros.');
+  if(code==='UNAUTHENTICATED' || status===401)throw new StripeSyncError('Tu sesión venció. Sal de Nexus y vuelve a entrar.');
+  if(code==='UNAVAILABLE' || status===503)throw new StripeSyncError('Firebase llegó a la consulta de Stripe, pero el proveedor no devolvió los cobros. Código STRIPE-503.');
+  if(status===404)throw new StripeSyncError('La función de Stripe aún no está disponible en Firebase. Código STRIPE-404.');
+  if(code || status<200 || status>=300)throw new StripeSyncError('La función de Stripe devolvió un error. Código STRIPE-'+status+'.');
+  const result=payload?.result ?? payload?.data;
+  if(!Array.isArray(result?.rows))throw new StripeSyncError('Firebase respondió sin una lista de cobros válida. Código STRIPE-DATOS.');
+  return result;
+}
+
 export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,doc,runTransaction,getDocsFromServer,serverTimestamp,refresh}) {
   const $=id=>document.getElementById(id);
   const panel=$('mStripePanel');
@@ -87,15 +101,17 @@ export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,
     if(syncing || !account)return;
     syncing=true;syncButton.disabled=true;
     notice.textContent='Consultando Stripe…';
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),50000);
     try{
       const token=await account.getIdToken();
       const endpoint='https://us-central1-'+projectId+'.cloudfunctions.net/oasisStripeTapPayments';
       const response=await fetch(endpoint,{
         method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-        body:JSON.stringify({data:{}}),signal:AbortSignal.timeout(50000)
+        body:JSON.stringify({data:{}}),signal:controller.signal
       });
-      if(!response.ok)throw Error('No se pudo conectar con Stripe.');
-      const {result}=await response.json();
+      const payload=await response.json().catch(()=>null);
+      const result=decodeStripeSync(response.status,payload);
       if(auth.currentUser?.uid!==account.uid)return;
       merge(result.rows);
       let matched=0;
@@ -110,8 +126,13 @@ export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,
       notice.textContent=result.rows.length+' cobros presenciales encontrados · '+matched+' vinculados automáticamente.'
         +(result.hasMore?' La consulta llegó al límite de resultados.':'');
     }catch(error){
-      if(auth.currentUser?.uid===account.uid)notice.textContent='Sincronización directa no disponible. Puedes conciliar desde un CSV exportado de Stripe.';
-    }finally{syncing=false;syncButton.disabled=false;}
+      if(auth.currentUser?.uid===account.uid){
+        const message=error instanceof StripeSyncError ? error.message
+          : controller.signal.aborted ? 'La consulta tardó demasiado. Vuelve a intentarlo.'
+          : 'No se pudo comunicar con Firebase. Verifica la conexión y vuelve a intentarlo.';
+        notice.textContent=message+' Puedes usar el CSV de Stripe mientras tanto.';
+      }
+    }finally{clearTimeout(timeout);syncing=false;syncButton.disabled=false;}
   }
 
   syncButton.addEventListener('click',sync);
