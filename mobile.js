@@ -17,7 +17,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from
 import { getFirestore, collection, doc, getDoc, getDocsFromServer, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v158';
+const APP_VERSION = 'v159';
 let importedRequest = null;
 let deferredInstallPrompt = null;
 let updateWaiting = null;
@@ -320,9 +320,18 @@ onAuthStateChanged(auth, async user => {
   mobileInventory=[];
   mobileInventoryMessage='Cargando existencias…';
   resetMobileInvoiceEditor();
-  if(!user){ $('mobileAuth').classList.remove('hidden'); $('mobileApp').classList.add('hidden'); return; }
+  if(!user){
+    $('mobileAuth').classList.remove('hidden');
+    $('mobileApp').classList.add('hidden');
+    document.dispatchEvent(new Event('nexus:mobile-ready'));
+    return;
+  }
   $('mobileAuth').classList.add('hidden'); $('mobileApp').classList.remove('hidden');
-  await loadProfile(); if(uid()!==user.uid)return; ensureLines(); renderInvoiceLines();
+  try{ await loadProfile(); }
+  catch(error){ if(uid()===user.uid)setSync('Perfil pendiente de sincronizar'); }
+  if(uid()!==user.uid)return;
+  ensureLines(); renderInvoiceLines();
+  document.dispatchEvent(new Event('nexus:mobile-ready'));
   if(openInvoiceOnSignIn){
     openInvoiceOnSignIn=false;
     switchTab('mInvoice');

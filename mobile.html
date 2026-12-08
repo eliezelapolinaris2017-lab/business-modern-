@@ -17,8 +17,76 @@
 (()=>{const incoming=new URL(location.href);if(incoming.searchParams.has('access')||incoming.searchParams.has('token')){const portal=new URL('./portal/',incoming);portal.search=incoming.search;portal.hash=incoming.hash;location.replace(portal);}})();
 </script>
   <link rel="stylesheet" href="labor-report.css?v=2">
+  <style>
+    #nexusSplash[hidden] { display: none; }
+    #nexusSplash {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(ellipse at 50% 42%, #183e71 0%, #0a1d35 49%, #061120 100%);
+      color: #f5f9ff;
+      font-family: system-ui, sans-serif;
+      transition: opacity 180ms ease-out;
+    }
+    #nexusSplash.nexus-splash-exit { opacity: 0; pointer-events: none; }
+    .nexus-splash-brand { display: grid; justify-items: center; gap: 8px; }
+    .nexus-splash-mark {
+      width: 94px;
+      height: 94px;
+      margin-bottom: 15px;
+      display: grid;
+      grid-template-columns: repeat(3, 12px);
+      align-content: center;
+      justify-content: center;
+      gap: 5px;
+      border: 1px solid #80bbfa73;
+      border-radius: 27px;
+      background: linear-gradient(155deg, #224674, #112746);
+      box-shadow: 0 22px 50px #0005, inset 0 1px #c1ddff35;
+    }
+    .nexus-splash-mark span {
+      height: 44px;
+      border-radius: 3px;
+      background: linear-gradient(#fff, #7bcaff);
+      transform: skewY(-14deg);
+    }
+    .nexus-splash-mark span:nth-child(2) {
+      transform: skewY(0) rotate(-33deg) scaleY(1.13);
+    }
+    .nexus-splash-brand strong { font-size: clamp(34px, 9vw, 50px); line-height: 1; letter-spacing: .14em; padding-left: .14em; }
+    .nexus-splash-name { color: #a8d7ff; font-size: 12px; font-weight: 700; letter-spacing: .37em; padding-left: .37em; }
+    @media (prefers-reduced-motion: reduce) {
+      #nexusSplash { transition: none; }
+      #nexusSplash.nexus-splash-exit { visibility: hidden; }
+    }
+  </style>
 </head>
 <body>
+  <div id="nexusSplash" aria-label="Abriendo Nexus Mobile" role="status" hidden>
+    <div class="nexus-splash-brand" aria-hidden="true">
+      <div class="nexus-splash-mark"><span></span><span></span><span></span></div>
+      <strong>NEXUS</strong>
+      <span class="nexus-splash-name">MOBILE</span>
+    </div>
+  </div>
+  <script>
+  (() => {
+    const splash = document.getElementById('nexusSplash');
+    const params = new URLSearchParams(location.search);
+    if (params.has('access') || params.has('token')) return;
+    splash.hidden = false;
+    const reveal = () => {
+      clearTimeout(fallback);
+      splash.setAttribute('aria-hidden', 'true');
+      splash.classList.add('nexus-splash-exit');
+      setTimeout(() => splash.remove(), 220);
+    };
+    const fallback = setTimeout(reveal, 4500);
+    document.addEventListener('nexus:mobile-ready', reveal, { once: true });
+  })();
+  </script>
   <section id="mobileAuth" class="mobile-auth">
     <div class="auth-panel">
       <div class="app-mark">N</div>
@@ -293,10 +361,10 @@
   </main>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script type="module" src="mobile.js?v=158-stripe-aviso"></script>
+  <script type="module" src="mobile.js?v=159-splash"></script>
   <script>
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?v=158').catch(()=>{}));
+      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?v=159').catch(()=>{}));
     }
   </script>
 </body>
