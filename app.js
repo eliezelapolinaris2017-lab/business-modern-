@@ -1,3 +1,4 @@
+import { paymentReferenceLabel, showPaymentReference, readPaymentReference } from './payment-reference.js?v=1';
 import { setupMobileStripe } from './mobile-stripe.js?v=4';
 import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
 import { inventoryQuantity, inventoryCents, receiveStock, consumeStock } from './inventory.js?v=1';
@@ -1611,6 +1612,10 @@ function renderPaymentWizard(form,supplier){
       <div class="payment-wizard-panel wide" data-payment-manual>
         ${input('Fecha',prefix+'Date','date',reportLocalDate())}
         ${input('Monto',prefix+'Amount','number')}
+        ${supplier?'':`<div data-payment-reference hidden>
+          <label for="pReference"><span></span></label>
+          <input id="pReference" type="text" maxlength="120" autocomplete="off">
+        </div>`}
         ${input('Nota (opcional)',prefix+'Note','text','','wide')}
       </div>
       ${supplier?'':'<div class="wide" data-payment-stripe></div>'}
@@ -1649,6 +1654,7 @@ function showPaymentStep(form,step){
     const manual=form.querySelector('[data-payment-manual]');
     manual.hidden=stripe;
     manual.querySelectorAll('input').forEach(field=>{field.disabled=stripe;});
+    showPaymentReference($('pReference'),$('pMethod').value);
     stripePanel.parentElement.hidden=!visible;
     stripePanel.open=visible;
     if(visible)desktopStripe.render();
@@ -1683,6 +1689,9 @@ function showPaymentStep(form,step){
     const unapplied=purchaseCents(amount)-allocations.reduce((sum,entry)=>sum+purchaseCents(entry.amount),0);
     if(unapplied>0)rows.push(['Sin aplicar a compras',money(unapplied/100)]);
   }else if(supplier&&!$('spPurchase').value)rows.push(['Sin aplicar a compras',money(amount)]);
+  if(!supplier && paymentReferenceLabel($('pMethod').value)){
+    rows.push([paymentReferenceLabel($('pMethod').value),$('pReference').value.trim()]);
+  }
   if(stripePayment){
     rows.push(['Referencia de Stripe',stripePayment.chargeId || stripePayment.intentId]);
     if(stripePayment.fee!=null)rows.push(['Comisión',money(stripePayment.fee/100)],['Neto',money((stripePayment.amount-stripePayment.fee)/100)]);
@@ -1711,6 +1720,7 @@ function movePaymentWizard(form,action){
     $('pStripeCharge')?.focus();
     return;
   }
+  if(step===1 && form.id==='paymentForm')$('pReference').value=$('pReference').value.trim();
   for(const field of fields){
     if(field.closest('[data-payment-stripe]') || field.disabled)continue;
     if(!field.reportValidity())return;
@@ -1735,6 +1745,7 @@ function bindPaymentWizard(form,save){
       if($('pStripeCharge'))$('pStripeCharge').value='';
     }
     if(event.target.id==='pMethod'){
+      $('pReference').value='';
       showPaymentStep(form,1);
       if(event.target.value==='Stripe')void desktopStripe.sync();
     }
@@ -1825,10 +1836,13 @@ async function saveGuidedInvoicePayment(){
   const date=$('pDate').value;
   const method=$('pMethod').value;
   if(!(amount>0)||!date||!method)return false;
+  let reference;
+  try{reference=readPaymentReference(method,$('pReference').value);}
+  catch(error){alert(error.message);showPaymentStep($('paymentForm'),1);$('pReference').focus();return false;}
   const balance=invoiceBalance(inv);
   if(purchaseCents(amount)>purchaseCents(balance)&&!confirm('El cobro excede el balance. ¿Registrar de todos modos?'))return false;
   return commitGuidedPayment('payments',
-    {invoiceId:inv.id,invoiceNumber:inv.number,date,method,amount,note:$('pNote').value},
+    {invoiceId:inv.id,invoiceNumber:inv.number,date,method,amount,...(reference?{reference}:{}),note:$('pNote').value},
     {type:'Ingreso',concept:`Cobro ${inv.number}`},
     {status:purchaseCents(amount)>=purchaseCents(balance)?'Pagada':'Parcial',paymentMethod:method});
 }
@@ -2120,7 +2134,7 @@ function tables(){const i=industry();
   document.querySelectorAll('[data-pay-retention]').forEach(b=>b.onclick=()=>markRetentionPaid(b.dataset.payRetention));
   renderBillingTable();
   const includesPayment=invoicePaymentFilter(state.invoices);
-  $('paymentsTable').innerHTML=table(['Fecha','Factura','Método','Monto','Balance factura','Nota','Acción'],state.payments.map(p=>{const inv=state.invoices.find(x=>x.id===p.invoiceId)||{};return `<tr><td>${esc(p.date)}</td><td>${esc(p.invoiceNumber)}</td><td>${esc(p.method)}</td><td>${money(p.amount)}</td><td>${inv.id?money(invoiceBalance(inv)):'—'}</td><td>${esc(p.note)}${includesPayment(p)?'':' <small class="muted">Excluido de caja: factura anulada o sin vínculo</small>'}</td><td>${action('payments',p.id)}</td></tr>`;}));
+  $('paymentsTable').innerHTML=table(['Fecha','Factura','Método','Monto','Balance factura','Nota','Acción'],state.payments.map(p=>{const inv=state.invoices.find(x=>x.id===p.invoiceId)||{};return `<tr><td>${esc(p.date)}</td><td>${esc(p.invoiceNumber)}</td><td>${esc(p.method)}${p.reference?`<br><small>${esc(p.reference)}</small>`:''}</td><td>${money(p.amount)}</td><td>${inv.id?money(invoiceBalance(inv)):'—'}</td><td>${esc(p.note)}${includesPayment(p)?'':' <small class="muted">Excluido de caja: factura anulada o sin vínculo</small>'}</td><td>${action('payments',p.id)}</td></tr>`;}));
   let running=0;
   const cashRows=[...state.cashflow].sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))).map(x=>{running += (x.type==='Gasto'?-1:1)*Number(x.amount||0);return `<tr><td>${esc(x.date)}</td><td>${esc(x.type)}</td><td>${esc(x.concept)}</td><td>${money(x.amount)}</td><td><b>${money(running)}</b></td><td>${action('cashflow',x.id)}</td></tr>`;});
   $('cashTable').innerHTML=table(['Fecha','Tipo','Concepto','Monto','Balance','Acción'],cashRows);
@@ -3413,6 +3427,17 @@ async function editRecord(c,id){
   $('editTitle').textContent=`Editar ${TITLES[c]||c}`;
   const keys=editKeys(c,r);
   $('editForm').innerHTML=keys.map(k=>editFieldHtml(c,k,r[k])).join('') || '<p class="muted">No hay campos editables.</p>';
+  if(c==='payments'){
+    $('editForm').insertAdjacentHTML('beforeend',`<div data-payment-reference hidden>
+      <label for="edit_payment_reference"><span></span></label>
+      <input id="edit_payment_reference" type="text" maxlength="120" autocomplete="off" value="${esc(r.reference||'')}">
+    </div>`);
+    $('edit_method').onchange=()=>{
+      $('edit_payment_reference').value=$('edit_method').value===r.method?r.reference||'':'';
+      showPaymentReference($('edit_payment_reference'),$('edit_method').value);
+    };
+    $('edit_method').onchange();
+  }
   $('editSave').onclick=async()=>{
     try{
       const data={};
@@ -3424,6 +3449,13 @@ async function editRecord(c,id){
       if(data.supplierId){const s=supplierBy(data.supplierId); data.supplierName=s.name||data.supplierName||'';}
       if(data.purchaseId){const p=state.purchases.find(x=>x.id===data.purchaseId)||{}; data.purchaseNumber=p.number||p.reference||'';}
       if(data.invoiceId){const inv=state.invoices.find(x=>x.id===data.invoiceId)||{}; data.invoiceNumber=inv.number||'';}
+      if(c==='payments'){
+        const method=data.method ?? r.method;
+        const value=$('edit_payment_reference').value;
+        if(method!==r.method || r.reference || value.trim()){
+          data.reference=readPaymentReference(method,value);
+        }
+      }
       data.updatedAt=serverTimestamp();
       await updateDoc(docPath(c,id),data);
       closeEditModal();
@@ -4448,7 +4480,7 @@ function v66RenderSimpleTables(){
   render('suppliersTable','suppliers','Buscar suplidores','Nombre, contacto, teléfono, categoría...', ['Suplidor','Contacto','Categoría','Crédito','Balance','Acción'], s=>`<tr><td><b>${esc(s.name)}</b><br><span class="muted">${esc(s.email||'')}</span></td><td>${esc(s.phone)}<br>${esc(s.contact||'')}</td><td>${esc(s.category||'')}</td><td>${money(s.creditLimit)}</td><td><b>${money(supplierBalance(s.id))}</b></td><td>${action('suppliers',s.id)}</td></tr>`, state.suppliers,{dates:false,status:false});
   render('purchasesTable','purchases','Buscar compras / CxP','Suplidor, referencia, concepto, estado, fecha...', ['Fecha','Suplidor','Concepto','Vence','Total','Pagado','Balance','Estado','Acción'], p=>`<tr><td>${esc(p.date)}</td><td>${esc(p.supplierName)}</td><td><b>${esc(p.number||p.reference||'')}</b><br><span class="muted">${esc(p.concept)}</span></td><td>${esc(p.dueDate||'—')}</td><td>${money(p.total)}</td><td>${money(purchasePaid(p.id))}</td><td><b>${money(purchaseBalance(p))}</b></td><td>${statusChip(purchaseStatus(p))}</td><td><button type="button" data-purchase-print="${esc(p.id)}">Imprimir orden</button>${action('purchases',p.id)}</td></tr>`, state.purchases,{dates:true,status:true});
   const includesPayment=invoicePaymentFilter(state.invoices);
-  render('paymentsTable','payments','Buscar cobros','Factura, método, nota, fecha, monto...', ['Fecha','Factura','Método','Monto','Balance factura','Nota','Acción'], p=>{const inv=state.invoices.find(x=>x.id===p.invoiceId)||{};return `<tr><td>${esc(p.date)}</td><td>${esc(p.invoiceNumber)}</td><td>${esc(p.method)}</td><td>${money(p.amount)}</td><td>${inv.id?money(invoiceBalance(inv)):'—'}</td><td>${esc(p.note)}${includesPayment(p)?'':' <small class="muted">Excluido de caja: factura anulada o sin vínculo</small>'}</td><td>${action('payments',p.id)}</td></tr>`;}, state.payments,{dates:true,status:false});
+  render('paymentsTable','payments','Buscar cobros','Factura, método, nota, fecha, monto...', ['Fecha','Factura','Método','Monto','Balance factura','Nota','Acción'], p=>{const inv=state.invoices.find(x=>x.id===p.invoiceId)||{};return `<tr><td>${esc(p.date)}</td><td>${esc(p.invoiceNumber)}</td><td>${esc(p.method)}${p.reference?`<br><small>${esc(p.reference)}</small>`:''}</td><td>${money(p.amount)}</td><td>${inv.id?money(invoiceBalance(inv)):'—'}</td><td>${esc(p.note)}${includesPayment(p)?'':' <small class="muted">Excluido de caja: factura anulada o sin vínculo</small>'}</td><td>${action('payments',p.id)}</td></tr>`;}, state.payments,{dates:true,status:false});
   renderCashflowModule();
   render('supplierPaymentsTable','supplierPayments','Buscar pagos a suplidores','Suplidor, compra, método, fecha...', ['Fecha','Suplidor','Compra / Aplicación','Método','Monto','Nota','Acción'], p=>{const alloc=paymentAllocations(p);const applied=alloc.reduce((a,x)=>a+Number(x.amount||0),0);const label=p.purchaseNumber|| (alloc.length?`General · ${alloc.length} compra(s) · ${money(applied)} aplicado`:'General');return `<tr><td>${esc(p.date)}</td><td>${esc(p.supplierName)}</td><td>${esc(label)}</td><td>${esc(p.method)}</td><td>${money(p.amount)}</td><td>${esc(p.note)}</td><td>${action('supplierPayments',p.id)}</td></tr>`;}, state.supplierPayments,{dates:true,status:false});
   render('payrollTable','payroll','Buscar nómina','Empleado, periodo, método, fecha...', ['Fecha','Empleado','Periodo','Bruto','Deducciones','Neto','Acción'], p=>`<tr><td>${esc(p.date)}</td><td>${esc(p.teamName)}</td><td>${esc(p.period||'')}</td><td>${money(p.gross)}</td><td>${money(p.totalDeductions)}</td><td><b>${money(p.net)}</b></td><td><div class="actions"><button data-paystub="${p.id}" type="button">PDF</button>${action('payroll',p.id)}</div></td></tr>`, state.payroll,{dates:true,status:false});

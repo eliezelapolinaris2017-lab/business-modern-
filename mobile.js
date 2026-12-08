@@ -1,3 +1,4 @@
+import {showPaymentReference,readPaymentReference} from './payment-reference.js?v=1';
 import { setupMobileStripe } from './mobile-stripe.js?v=3';
 import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
 import { parseServiceRequest, exportServiceRequest, serviceRequestNotes, findRequestClient, requestPhone, acceptedOasisRewards } from './service-request-import.js?v=2';
@@ -17,7 +18,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from
 import { getFirestore, collection, doc, getDoc, getDocsFromServer, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, runTransaction, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v160';
+const APP_VERSION = 'v161';
 let importedRequest = null;
 let deferredInstallPrompt = null;
 let updateWaiting = null;
@@ -152,7 +153,7 @@ document.addEventListener('click', async e => {
   const shareInv = e.target.closest('[data-share-invoice]'); if(shareInv){ shareInvoice(shareInv.dataset.shareInvoice); return; }
   const correction=e.target.closest('[data-correct-mobile-payment]');
   if(correction){await correctMobileInvoicePayment(correction.dataset.correctMobilePayment,correction);return;}
-  const pay = e.target.closest('[data-mark-paid]'); if(pay){ await markInvoicePaid(pay.dataset.markPaid); return; }
+  const pay = e.target.closest('[data-mark-paid]'); if(pay){ openMobilePayment(pay.dataset.markPaid); return; }
   const view = e.target.closest('[data-view-invoice]'); if(view){ openInvoiceDoc(view.dataset.viewInvoice); return; }
   const st = e.target.closest('[data-invoice-status]'); if(st){ setInvoiceStatus(st.dataset.invoiceStatus); return; }
   if(e.target.closest('#mAddDiscount')){ invoiceLines.push(newLine('Descuento',1,0,0,false)); renderInvoiceLines(); $('mInvoiceLines')?.lastElementChild?.scrollIntoView({block:'center',behavior:'smooth'}); return; }
@@ -252,6 +253,20 @@ $('mInvoiceInventoryPicker')?.addEventListener('keydown',event=>{
 });
 $('mInvoiceInventoryMode')?.addEventListener('change',toggleMobileInventoryPrice);
 $('mInvoiceInventoryAdd')?.addEventListener('click',addMobileInvoiceMaterial);
+$('mInvPaymentMethod').addEventListener('change',()=>{
+  $('mInvPaymentReference').value='';
+  updateInvoicePaymentReference();
+});
+$('mPaymentMethod').addEventListener('change',()=>{
+  $('mPaymentReference').value='';
+  showPaymentReference($('mPaymentReference'),$('mPaymentMethod').value);
+  $('mPaymentSubmit').textContent=$('mPaymentMethod').value==='Stripe'?'Ir a cobros de Stripe':'Registrar cobro';
+});
+$('mPaymentCancel').onclick=()=>$('mPaymentDialog').close();
+$('mPaymentDialog').oncancel=event=>{
+  if($('mPaymentSubmit').disabled)event.preventDefault();
+};
+$('mPaymentForm').onsubmit=saveMobilePayment;
 $('mInvoiceForm')?.addEventListener('submit', async e => { e.preventDefault(); await saveInvoice($('mInvStatus')?.value || 'Pendiente'); });
 $('mFollowupForm')?.addEventListener('submit', saveMobileFollowup);
 
@@ -313,6 +328,7 @@ const mobileStripe=setupMobileStripe({db,auth,projectId:firebaseConfig.projectId
   collection,doc,runTransaction,getDocsFromServer,serverTimestamp,refresh:renderAll});
 setupPwaInstall();
 onAuthStateChanged(auth, async user => {
+  if(!user)$('mPaymentDialog').close();
   unsub.forEach(fn => fn()); unsub = [];
   mobilePortalPublisher.reset();mobilePortalLoaded.clear();
   COLS.forEach(c=>state[c]=[]);
@@ -508,8 +524,13 @@ function startInvoiceForClient(clientId){
   if(sel)chooseMobileClient('mInvClient',clientId||'');
   $('mInvClientSearch')?.scrollIntoView({block:'center'});
 }
+function updateInvoicePaymentReference(){
+  const collecting=!editingInvoiceId && $('mInvStatus').value==='Pagada';
+  showPaymentReference($('mInvPaymentReference'),collecting?$('mInvPaymentMethod').value:'');
+}
 function setInvoiceStatus(status){
   $('mInvStatus').value = status;
+  updateInvoicePaymentReference();
   document.querySelectorAll('[data-invoice-status]').forEach(b => b.classList.toggle('active', b.dataset.invoiceStatus === status));
   renderSummary();
 }
@@ -705,7 +726,7 @@ function renderHistory(){
   const q = String($('mHistorySearch')?.value || '').toLowerCase();
   const items = [];
   state.invoices.forEach(i => items.push({ invoiceId:i.id,date:i.date, type:'Factura', title:i.number, client:i.clientName, detail:`${i.serviceTitle || i.invoiceType || 'Servicio'} · ${money(i.total)} · ${invoiceStatus(i)}` }));
-  state.payments.forEach(p => items.push({ date:p.date, type:'Cobro', title:p.invoiceNumber, client:'', detail:`${p.method || 'Pago'} · ${money(p.amount)}` }));
+  state.payments.forEach(p => items.push({ date:p.date, type:'Cobro', title:p.invoiceNumber, client:'', detail:[p.method||'Pago',p.reference,money(p.amount)].filter(Boolean).join(' · ') }));
   state.followups.forEach(f => items.push({ date:f.dueDate, type:'Seguimiento', title:f.title || f.type, client:f.clientName, detail:`${followStatus(f)} · ${f.type || ''}` }));
   state.services.forEach(s => items.push({ date:s.date, type:'Servicio', title:s.title || s.serviceType || 'Servicio', client:s.clientName, detail:`${s.status || ''} · ${money(s.amount)}` }));
   const rows = items.filter(x => [x.title,x.client,x.detail,x.type].join(' ').toLowerCase().includes(q)).sort((a,b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0,80);
@@ -778,7 +799,7 @@ function renderMobilePaymentCorrection(){
   const linked=mobileInvoicePayments(invoice,state.payments);
   const candidates=linked.filter(payment=>payment.invoiceId===invoice.id && isCorrectableMobilePayment(payment));
   panel.innerHTML='<h4>Corregir pago marcado por error</h4>'+ (candidates.length ? candidates.map(payment=>
-    `<div class="section-row"><span>${money(payment.amount)} · ${esc(payment.date||'Sin fecha')} · ${esc(payment.method||'Móvil')}</span>
+    `<div class="section-row"><span>${money(payment.amount)} · ${esc(payment.date||'Sin fecha')} · ${esc(payment.method||'Móvil')}${payment.reference?' · '+esc(payment.reference):''}</span>
     <button type="button" data-correct-mobile-payment="${esc(payment.id)}">Quitar este cobro</button></div>`).join('') :
     !linked.length && invoice.status==='Pagada' && Number(invoice.total)>0 ?
       '<button type="button" data-correct-mobile-payment="">Volver a pendiente</button>' :
@@ -864,6 +885,13 @@ async function saveInvoice(forcedStatus){
     ...(sameClient && !String(existing.clientName||'').trim() && selectedName ? {clientName:selectedName} : {}),
     invoiceType:$('mInvType').value,
     ...(!existing ? {serviceTitle:validLines[0].description} : {}), items:validLines.map(l => ({ description:l.description, qty:Number(l.qty||1), price:Number(l.price||0), discount:Number(l.discount||0), taxable:l.taxable !== false, total:lineNet(l), laborCategory:l.laborCategory||'', ...(l.inventoryItemId ? {inventoryItemId:l.inventoryItemId} : {}) })), subtotal:calc.subtotal, discount:calc.discount, ivu:calc.ivu, tax:calc.ivu, taxPercent:taxRate()*100, total:calc.total, status, notes:$('mInvNotes').value, terms:'Pago según acuerdo.', sourceType:'mobile-v62', paymentMethod:$('mInvPaymentMethod').value || '', updatedAt:serverTimestamp(), createdAt:serverTimestamp() };
+  let reference;
+  if(!existing && status==='Pagada'){
+    if(!payload.paymentMethod){$('mInvPaymentMethod').focus();return alert('Selecciona el método de pago.');}
+    if(payload.paymentMethod==='Stripe')return alert('Guarda la factura como pendiente y vincula el pago desde Cobros de Stripe.');
+    try{reference=readPaymentReference(payload.paymentMethod,$('mInvPaymentReference').value);}
+    catch(error){alert(error.message);$('mInvPaymentReference').focus();return;}
+  }
   const materials=existing ? [] : [...invoiceMaterials];
   invoiceSaving=true;const button=$('mSaveInvoice');if(button)button.disabled=true;
   try{
@@ -875,13 +903,12 @@ async function saveInvoice(forcedStatus){
   }
   payload.number=await nextInvoiceNumber(db,uid(),state.invoices,payload.date);
   const payment=status==='Pagada' ? {invoiceNumber:payload.number,date:payload.date||today(),
-    method:payload.paymentMethod||'Móvil',amount:calc.total,sourceType:'mobile-mark-paid',note:'Pago registrado al crear factura móvil',
+    method:payload.paymentMethod,...(reference?{reference}:{}),amount:calc.total,sourceType:'mobile-mark-paid',note:'Pago registrado al crear factura móvil',
     createdAt:serverTimestamp()} : null;
-  const ref=materials.length
+  const ref=materials.length || payment
     ? await saveMobileInvoiceWithInventory(payload,materials,payment)
     : await addDoc(colRef('invoices'),payload);
   lastCreatedInvoiceId=ref.id;
-  if(payment && !materials.length)await addDoc(colRef('payments'),{...payment,invoiceId:ref.id});
   await createAutoFollowupFromInvoice(ref.id, payload).catch(err => console.warn('No se pudo crear seguimiento automático:', err));
   resetMobileInvoiceEditor();openInvoiceDoc(null, { id:ref.id, ...payload });
   }catch(error){alert('No se pudo guardar la factura: '+(error.message||error));}
@@ -903,7 +930,7 @@ async function saveMobileInvoiceWithInventory(payload,materials,payment){
       tx.update(refs[index],{units:stock.units,value:stock.value,updatedAt:serverTimestamp()});
     });
     const materialCost=materials.reduce((sum,line)=>sum+line.cost,0)/100;
-    tx.set(invoice,{...payload,inventoryUsage:materials,materialCost});
+    tx.set(invoice,materials.length?{...payload,inventoryUsage:materials,materialCost}:payload);
     if(paymentRef)tx.set(paymentRef,{...payment,invoiceId:invoice.id});
     return invoice;
   });
@@ -951,7 +978,62 @@ async function completeFollowup(id){
     alert(firebaseMessage(err));
   }
 }
-async function markInvoicePaid(id){ const inv = state.invoices.find(i => i.id === id); if(!inv || invoiceStatus(inv) === 'Cancelada') return; const bal = invoiceBalance(inv); if(bal <= 0) return; await addDoc(colRef('payments'), { invoiceId:inv.id, invoiceNumber:inv.number, date:today(), method:'Móvil', amount:bal, sourceType:'mobile-mark-paid', note:'Pago registrado desde Nexus Mobile', createdAt:serverTimestamp() }); await updateDoc(docRef('invoices', id), { status:'Pagada', paymentMethod:'Móvil', updatedAt:serverTimestamp() }); }
+function openMobilePayment(id){
+  const invoice=state.invoices.find(row=>row.id===id);
+  if(!invoice || invoiceStatus(invoice)==='Cancelada' || invoiceBalance(invoice)<=0)return;
+  const form=$('mPaymentForm');
+  form.reset();
+  form.dataset.invoiceId=id;
+  form.dataset.amount=String(Math.round(invoiceBalance(invoice)*100));
+  $('mPaymentSummary').textContent=[invoice.number,invoice.clientName,money(Number(form.dataset.amount)/100)].filter(Boolean).join(' · ');
+  const method=$('mPaymentMethod');
+  method.replaceChildren(...Array.from($('mInvPaymentMethod').options,option=>option.cloneNode(true)));
+  method.value='';
+  method.dispatchEvent(new Event('change'));
+  $('mPaymentMessage').hidden=true;
+  $('mPaymentDialog').showModal();
+}
+async function saveMobilePayment(event){
+  event.preventDefault();
+  const form=event.currentTarget;
+  const submit=$('mPaymentSubmit');
+  if(submit.disabled)return;
+  const method=$('mPaymentMethod').value;
+  if(method==='Stripe'){
+    $('mPaymentDialog').close();
+    switchTab('mReceivable');
+    $('mStripePanel').open=true;
+    return;
+  }
+  const message=$('mPaymentMessage');
+  let reference;
+  try{reference=readPaymentReference(method,$('mPaymentReference').value);}
+  catch(error){message.textContent=error.message;message.hidden=false;$('mPaymentReference').focus();return;}
+  if(!method || !uid())return;
+  const invoiceId=form.dataset.invoiceId;
+  const invoiceRef=docRef('invoices',invoiceId);
+  const payments=colRef('payments');
+  const paymentRef=doc(payments);
+  submit.disabled=true;
+  $('mPaymentCancel').disabled=true;
+  message.hidden=true;
+  try{
+    await runTransaction(db,async tx=>{
+      const invoice=(await tx.get(invoiceRef)).data();
+      if(!invoice || invoiceStatus(invoice)==='Cancelada')throw Error('La factura ya no está disponible.');
+      const current=await getDocsFromServer(query(payments,where('invoiceId','==',invoiceId)));
+      const paid=current.docs.reduce((total,row)=>total+Math.round(Number(row.data().amount||0)*100),0);
+      const balance=Math.round(Number(invoice.total||0)*100)-paid;
+      if(balance<=0 || balance!==Number(form.dataset.amount))throw Error('Cambió el balance. Cierra y vuelve a abrir el cobro para revisarlo.');
+      tx.set(paymentRef,{invoiceId,invoiceNumber:invoice.number||'',date:today(),method,amount:balance/100,
+        ...(reference?{reference}:{}),sourceType:'mobile-mark-paid',note:'Pago registrado desde Nexus Mobile',createdAt:serverTimestamp()});
+      tx.update(invoiceRef,{status:'Pagada',paymentMethod:method,updatedAt:serverTimestamp()});
+    });
+    $('mPaymentDialog').close();
+    showMobileNotice('Cobro registrado.','ok');
+  }catch(error){message.textContent=error.message;message.hidden=false;}
+  finally{submit.disabled=false;$('mPaymentCancel').disabled=false;}
+}
 async function imageToDataUrl(src){
   if(!src) return '';
   try{

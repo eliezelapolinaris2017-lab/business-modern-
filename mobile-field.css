@@ -63,3 +63,17 @@ body{min-width:0;background:#f4f6fa!important;color:#14243b!important;font-size:
     font-size: 12px !important;
   }
 }
+
+#mPaymentDialog {
+  width: min(440px, calc(100% - 32px));
+  padding: 22px;
+  border: 1px solid #d8e2ef;
+  border-radius: 20px;
+  background: #fff;
+  color: #14243b;
+}
+#mPaymentDialog::backdrop { background: #14243b80; }
+#mPaymentDialog h2, #mPaymentDialog p { margin: 0; }
+#mPaymentDialog .actions { justify-content: flex-end; }
+#mPaymentDialog button { min-height: 44px; font-size: 16px; }
+#mPaymentDialog .primary { color: #fff; background: #244fd8; }
