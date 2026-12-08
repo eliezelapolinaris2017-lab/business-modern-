@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest?v=63" />
   <link rel="apple-touch-icon" href="assets/logo.png" />
   <link rel="stylesheet" href="mobile.css?v=116" />
-  <link rel="stylesheet" href="mobile-field.css?v=135" />
+  <link rel="stylesheet" href="mobile-field.css?v=136" />
 <script>
 (()=>{const incoming=new URL(location.href);if(incoming.searchParams.has('access')||incoming.searchParams.has('token')){const portal=new URL('./portal/',incoming);portal.search=incoming.search;portal.hash=incoming.hash;location.replace(portal);}})();
 </script>
@@ -140,6 +140,19 @@
 <button data-tab="mCalculator" data-icon="calculator" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 2h14v20H5z M8 5h8v4H8z M8 13h1 M15 13h1 M8 17h1 M15 17h1"/></svg><b>Calculadora de precio</b><small>Descuento, IVU y total</small></button>
 <button data-tab="mSync" data-icon="sync" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 0 1 16-5l2 3 M21 2v6h-6 M21 14a9 9 0 0 1-16 5l-2-3 M3 22v-6h6"/></svg><b>Aplicación</b><small>Actualización y conexión</small></button></div></section>
     <section id="mAgenda" class="mobile-view"><div class="field-heading"><span>PLANIFICA TU DÍA</span><h2>Agenda de trabajo</h2><p>Consulta servicios abiertos por fecha.</p></div><div class="segmented" role="group" aria-label="Periodo de agenda"><button data-agenda-filter="today" type="button">Hoy</button><button data-agenda-filter="next" type="button" class="active">Próximos 7 días</button><button data-agenda-filter="overdue" type="button">Atrasados</button></div><div id="mAgendaList" class="mobile-list"></div></section>
+    <dialog id="mPaymentDialog" aria-labelledby="mPaymentTitle">
+      <form id="mPaymentForm" class="mobile-form">
+        <h2 id="mPaymentTitle">Registrar cobro</h2>
+        <p id="mPaymentSummary"></p>
+        <label>Método de pago<select id="mPaymentMethod" required></select></label>
+        <label data-payment-reference hidden><span></span><input id="mPaymentReference" type="text" maxlength="120" autocomplete="off"></label>
+        <div class="actions">
+          <button id="mPaymentCancel" type="button">Cancelar</button>
+          <button id="mPaymentSubmit" class="primary" type="submit">Registrar cobro</button>
+        </div>
+        <p id="mPaymentMessage" role="status" hidden></p>
+      </form>
+    </dialog>
     <section id="mReceivable" class="mobile-view"><div class="field-heading"><span>COBROS</span><h2>Cuentas por cobrar</h2><p id="mReceivableTotal"></p></div><details id="mStripePanel" class="mobile-card">
       <summary>Cobros Stripe / Tap to Pay</summary>
       <div class="mobile-form compact">
@@ -203,6 +216,7 @@
             <button id="mStatusPaid" data-invoice-status="Pagada" type="button">Pagada</button>
           </div>
           <input id="mInvStatus" type="hidden" value="Pendiente" />
+          <label data-payment-reference hidden><span></span><input id="mInvPaymentReference" type="text" maxlength="120" autocomplete="off"></label>
           <div id="mInvoicePaymentCorrection" hidden></div>
           <label>Notas<textarea id="mInvNotes" rows="3" maxlength="300" placeholder="Notas internas o para el cliente"></textarea></label>
         </div>
@@ -362,7 +376,7 @@
   </main>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script type="module" src="mobile.js?v=160-correccion-cobros"></script>
+  <script type="module" src="mobile.js?v=161-payment-reference"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?v=160').catch(()=>{}));
