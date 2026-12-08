@@ -14,7 +14,7 @@ export function decodeStripeSync(status,payload){
   return result;
 }
 
-export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,doc,runTransaction,getDocsFromServer,serverTimestamp,refresh}) {
+export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,doc,runTransaction,getDocsFromServer,serverTimestamp,refresh,guidedInvoice}) {
   const $=id=>document.getElementById(id);
   const panel=$('mStripePanel');
   const listing=$('mStripePayments');
@@ -26,6 +26,26 @@ export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,
 
   function render(){
     if (!panel.open) return;
+    if(guidedInvoice){
+      const invoice=guidedInvoice();
+      const selected=$('pStripeCharge')?.value || '';
+      const reference=stripeReference(invoice?.number);
+      const candidates=rows.filter(row=>invoice &&
+        (!row.invoiceNumber || row.invoiceNumber===reference) &&
+        !stripeCanApply(invoice,row,state.payments));
+      const options=candidates.map(row=>{
+        const label=[money(row.amount/100),row.date,row.invoiceNumber || 'Sin referencia',
+          row.chargeId || row.intentId].join(' · ');
+        return `<option value="${esc(stripePaymentKey(row))}">${esc(label)}</option>`;
+      });
+      listing.innerHTML=options.length
+        ? `<label for="pStripeCharge">Pago de Stripe</label><select id="pStripeCharge" required>
+          <option value="">Selecciona un pago</option>${options.join('')}</select>`
+        : '<p class="muted">Sin pagos disponibles para esta factura.</p>';
+      const select=$('pStripeCharge');
+      if(select && candidates.some(row=>stripePaymentKey(row)===selected))select.value=selected;
+      return;
+    }
     const linked=state.payments.filter(payment=>payment.sourceType==='stripe-reconciliation');
     const gross=linked.reduce((sum,payment)=>sum+Math.round(Number(payment.amount||0)*100),0);
     const withFee=linked.filter(payment=>Number.isSafeInteger(payment.stripeFeeCents));
@@ -116,7 +136,7 @@ export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,
       if(auth.currentUser?.uid!==account.uid)return;
       merge(result.rows);
       let matched=0;
-      for(const row of result.rows){
+      for(const row of guidedInvoice ? [] : result.rows){
         if(auth.currentUser?.uid!==account.uid)return;
         if(!row.verified || !row.invoiceNumber || stripeAlreadyApplied(row,state.payments))continue;
         const invoices=state.invoices.filter(invoice=>stripeReference(invoice.number)===row.invoiceNumber);
@@ -125,7 +145,9 @@ export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,
         catch(error){console.warn('Cobro Stripe pendiente de revisión.',error.code||'manual-review');}
       }
       lastSuccessfulSync=Date.now();
-      notice.textContent=result.rows.length+' cobros presenciales encontrados · '+matched+' vinculados automáticamente.'
+      notice.textContent=(guidedInvoice
+        ? 'Consulta de Stripe completada.'
+        : result.rows.length+' cobros presenciales encontrados · '+matched+' vinculados automáticamente.')
         +(result.hasMore?' La consulta llegó al límite de resultados.':'');
     }catch(error){
       if(auth.currentUser?.uid===account.uid){
@@ -157,7 +179,7 @@ export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,
       if(auth.currentUser?.uid!==owner)return;
       merge(imported);
       notice.textContent=imported.length
-        ? imported.length+' cobros encontrados. Elige la factura de cada pago que quieras aplicar.'
+        ? (guidedInvoice ? 'Archivo importado. Selecciona el pago de esta factura.' : imported.length+' cobros encontrados. Elige la factura de cada pago que quieras aplicar.')
         : 'El archivo no contiene cobros válidos en dólares para vincular.';
     }catch(error){if(auth.currentUser?.uid===owner)notice.textContent=error.message;}
   });
@@ -176,5 +198,8 @@ export function setupMobileStripe({db,auth,projectId,state,money,esc,collection,
       if(auth.currentUser?.uid===owner)notice.textContent='No se pudo aplicar el cobro. '+(error.code?'Verifica la conexión y vuelve a intentarlo.':error.message);
     }finally{button.disabled=false;}
   });
-  return {render,reset(){rows=[];lastSuccessfulSync=0;listing.replaceChildren();notice.textContent='';panel.open=false;}};
+  return {render,sync,
+    getPayment(key){return rows.find(row=>stripePaymentKey(row)===key);},
+    apply,
+    reset(){rows=[];lastSuccessfulSync=0;listing.replaceChildren();notice.textContent='';panel.open=false;}};
 }
