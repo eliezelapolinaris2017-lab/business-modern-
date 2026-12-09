@@ -1,3 +1,4 @@
+import {reportCsv,reportPdf} from './report-export.mjs?v=1';
 import { paymentReferenceLabel, showPaymentReference, readPaymentReference } from './payment-reference.js?v=1';
 import { setupMobileStripe } from './mobile-stripe.js?v=4';
 import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
@@ -3697,7 +3698,7 @@ function reportRows(type){
   }else if(type==='receivable'){
     rows.push(['Factura','Cliente','Vence','Total','Pagado','Balance','Estado']); state.invoices.filter(inv=>invoiceBalance(inv)>0 && invoiceStatus(inv)!=='Cancelada').forEach(inv=>rows.push([inv.number,inv.clientName,inv.dueDate||'',inv.total,invoicePaid(inv),invoiceBalance(inv),invoiceStatus(inv)]));
   }else if(type==='invoices'){
-    rows.push(['Factura','Cliente','Total','Pagado','Balance','Estado']); state.invoices.forEach(x=>rows.push([x.number,x.clientName,x.total,invoicePaid(x),invoiceBalance(x),invoiceStatus(x)]));
+    rows.push(['Fecha','Factura','Cliente','Total','Pagado','Balance','Estado']); state.invoices.forEach(x=>rows.push([x.date,x.number,x.clientName,x.total,invoicePaid(x),invoiceBalance(x),invoiceStatus(x)]));
   }else if(type==='payments'){
     rows.push(['Fecha','Factura','Método','Monto']); state.payments.forEach(x=>rows.push([x.date,x.invoiceNumber,x.method,x.amount]));
   }else if(type==='payroll'){
@@ -3711,7 +3712,10 @@ function reportRows(type){
   }else if(type==='ops'){
     const o=operationalSummary(); rows.push(['Indicador','Total'],['Empleados activos',o.employees],['Nómina pendiente',o.payrollDue],['Suplidores',o.suppliers],['Compras registradas',o.purchases],['Cuentas por pagar',o.purchaseDebt],['Compras vencidas',o.overduePurchases]);
   }else if(type==='quotes'){
-    rows.push(['Cotización','Cliente','Válida','Total','Estado']); state.quotes.forEach(q=>{const t=quoteTotals(q); rows.push([q.number,q.clientName,q.validUntil||'',t.total,quoteStatus(q)]);});
+    rows.push(['Fecha','Cotización','Cliente','Válida','Total','Estado']); state.quotes.forEach(q=>{const t=quoteTotals(q); rows.push([q.date,q.number,q.clientName,q.validUntil||'',t.total,quoteStatus(q)]);});
+  }else if(type==='followups'){
+    rows.push(['Fecha','Cliente','Seguimiento','Próxima fecha','Estado']);
+    state.followups.forEach(f=>rows.push([f.date,f.clientName,f.title||f.type,f.nextDate||f.dueDate,followupStatus(f)]));
   }else if(type==='assetsClient'){
     rows.push(['Cliente','Activo','Categoría','Ubicación','Estado']); state.assets.forEach(a=>rows.push([a.clientName||'Sin cliente',assetName(a),assetCategory(a),assetLocation(a),assetStatus(a)]));
   }else if(type==='assetsStatus'){
@@ -3722,10 +3726,9 @@ function reportRows(type){
   return rows;
 }
 function csvEscape(v){return '"'+String(v??'').replace(/"/g,'""')+'"';}
-function exportReportSelection({key,rows}){
-  const csv=rows.map(row=>row.map(value=>csvEscape(
-    typeof value==='string'&&/^\s*[=+@-]/.test(value)?"'"+value:value
-  )).join(',')).join('\r\n');
+function exportReportSelection(selection){
+  const {key}=selection;
+  const csv=reportCsv(selection);
   const blob=new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8;'});
   const a=document.createElement('a');
   const url=URL.createObjectURL(blob);
@@ -3773,7 +3776,8 @@ function renderReportOverview(){
   const inPeriod=date=>date&&(!from||date>=from)&&(!to||date<=to);
   const invoices=state.invoices.filter(inv=>!inv.voidedAt&&!/^(cancelad[ao]|anulad[ao])$/i.test(String(inv.status||'').trim()));
   const invoiced=invoices.map(inv=>({
-    date:cashDate(inv.date||inv.createdAt),concept:`${inv.number||'Factura'} · ${inv.clientName||''}`,amount:inv.total
+    date:cashDate(inv.date||inv.createdAt),number:inv.number||'',client:inv.clientName||'',status:invoiceStatus(inv),
+    subtotal:invoiceTotals(inv).subtotal,tax:invoiceTotals(inv).ivu,amount:inv.total
   })).filter(row=>inPeriod(row.date));
   const datedRecords=[
     ...state.payments,...state.cashflow,...state.payroll,...state.supplierPayments,...state.payrollRetentions
@@ -3792,12 +3796,27 @@ function renderReportOverview(){
   const key=reportOverviewMetric;
   const metric=metrics[key];
   const title=metric?.label||reportDetailLabels[key];
-  const detailRows=metric
-    ?[['Fecha','Concepto','Importe'],...[...metric.rows].sort((a,b)=>b.date.localeCompare(a.date))
-      .map(row=>[row.date,row.concept||'Movimiento',purchaseCents(row.amount)/100])]
-    :reportRows(key);
-  const table=reportDetailTable(detailRows,(value,index)=>metric&&index===2?money(value):value??'');
-  reportExportSelection={key,title,rows:detailRows,table,from,to};
+  const sortedMetric=metric?[...metric.rows].sort((a,b)=>b.date.localeCompare(a.date)):[];
+  const cashOrigins={payments:'Cobros de factura',supplierPayments:'Pagos a suplidores',
+    payroll:'Nómina',payrollRetentions:'Retenciones'};
+  const detailRows=key==='invoiced'
+    ? [['Fecha','Factura','Cliente','Estado','Subtotal','IVU','Total'],...sortedMetric.map(row=>
+      [row.date,row.number,row.client,row.status,row.subtotal,row.tax,purchaseCents(row.amount)/100])]
+    : metric
+      ? [['Fecha','Concepto','Origen','Método','Referencia','Importe'],...sortedMetric.map(row=>
+        [row.date,row.concept||'Movimiento',cashOrigins[row.sourceModule]||'Caja manual',
+          row.method||'',row.reference||row.stripeChargeId||'',purchaseCents(row.amount)/100])]
+      : reportRows(key);
+  const datedDetail=!metric && detailRows[0][0]==='Fecha';
+  if(datedDetail){
+    const filtered=detailRows.slice(1).filter(row=>!from&&!to || inPeriod(cashDate(row[0])));
+    filtered.sort((a,b)=>String(cashDate(b[0])).localeCompare(String(cashDate(a[0]))));
+    detailRows.splice(1,detailRows.length-1,...filtered);
+  }
+  const table=reportDetailTable(detailRows,(value,index)=>metric && typeof value==='number'?money(value):value??'');
+  const current=['assetsClient','assetsStatus','receivable','suppliers','ops','executive'].includes(key);
+  const period=current?'Estado al '+reportLocalDate():`${from||'Desde el inicio'} · ${to||'Todo el historial'}`;
+  reportExportSelection={key,title,rows:detailRows,period};
   const disabled=detailRows.length<=1?' disabled':'';
   const months=new Map();
   for(const row of cash){
@@ -3844,9 +3863,10 @@ async function downloadReportSelection(format,button){
   if(format==='csv'){exportReportSelection(selection);return;}
   button.disabled=true;
   try{
-    const {key,title,table,from,to}=selection;
-    const period=key.startsWith('assets')?'Inventario actual':`${from||'Desde el inicio'} · ${to||'Todo el historial'}`;
-    const pdf=await generatePreviewPdf(docHeader(title)+`<p>${esc(period)}</p>`+table+docFooter());
+    const {key}=selection;
+    const Pdf=window.jspdf?.jsPDF;
+    if(!Pdf)throw Error('Motor PDF no disponible.');
+    const pdf=reportPdf(Pdf,selection,{businessName:profile().businessName,generated:reportLocalDate(),money});
     pdf.save(`nexus-${key}.pdf`);
   }catch(error){
     console.error(error);
