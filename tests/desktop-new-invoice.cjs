@@ -47,7 +47,7 @@ const vm = require('node:vm');
     invoiceTotals: () => ({ subtotal: 0, ivu: 0, total: 0, taxPercent: 11.5 }),
     profile: () => ({ tax: '11.5' }),
     canCreate: () => true, ensureEditModal: () => modal, laborCategories, laborOptions, esc: String, money: String, niceDate: String,
-    input: () => '', editSelectHtml: () => '',
+    input: () => '', editSelectHtml: () => '', searchableClientSelect: () => '', bindClientCombo: () => {},
     clientBy: id => id === client.id ? client : {},
     alert: message => alerts.push(message),
     closeEditModal: () => actions.push('close'),
