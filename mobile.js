@@ -3,7 +3,6 @@ import { setupMobileStripe } from './mobile-stripe.js?v=3';
 import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
 import { parseServiceRequest, exportServiceRequest, serviceRequestNotes, findRequestClient, requestPhone, acceptedOasisRewards } from './service-request-import.js?v=2';
 import { inventoryQuantity, inventoryCents, consumeStock } from './inventory.js?v=1';
-import {invoicePaymentFilter} from './cash-ledger.js?v=130';
 import { maintenanceReminder } from './client-outreach.js?v=149';
 import { laborOptions } from './invoice-labor.js?v=5';
 import { laborToday, renderInvoiceLabor } from './labor-report.js?v=3';
@@ -18,7 +17,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from
 import { getFirestore, collection, doc, getDoc, getDocsFromServer, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, runTransaction, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v161';
+const APP_VERSION = 'v162';
 let importedRequest = null;
 let deferredInstallPrompt = null;
 let updateWaiting = null;
@@ -631,11 +630,10 @@ function renderSummary(){
 function renderDashboard(){
   const month = today().slice(0,7);
   const monthInvoices = state.invoices.filter(i => invoiceStatus(i) !== 'Cancelada' && String(i.date || '').startsWith(month));
-  const monthPayments = state.payments.filter(invoicePaymentFilter(state.invoices)).filter(p => String(p.date || '').startsWith(month));
   const invoiced = monthInvoices.reduce((a,i) => a + Number(i.total || 0), 0);
-  const paid = monthPayments.reduce((a,p) => a + Number(p.amount || 0), 0);
-  const receivable = state.invoices.filter(i => invoiceStatus(i) !== 'Cancelada').reduce((a,i) => a + invoiceBalance(i), 0);
-  const overdue = state.invoices.filter(i => invoiceStatus(i) === 'Vencida').reduce((a,i) => a + invoiceBalance(i), 0);
+  const paid = monthInvoices.reduce((sum, invoice) => sum + invoicePaid(invoice), 0);
+  const receivable = monthInvoices.reduce((sum, invoice) => sum + invoiceBalance(invoice), 0);
+  const overdue = monthInvoices.filter(invoice => invoiceStatus(invoice) === 'Vencida').reduce((sum, invoice) => sum + invoiceBalance(invoice), 0);
   $('mMonthNet').textContent = money(paid);
   $('mBillingKpis').innerHTML = [['Facturado mes', invoiced], ['Cobrado mes', paid], ['Por cobrar', receivable], ['Vencido', overdue]].map(x => `<div class="metric"><small>${x[0]}</small><b>${money(x[1])}</b></div>`).join('');
   renderInvoiceTypeKpis(monthInvoices);
