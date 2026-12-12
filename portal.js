@@ -1,6 +1,6 @@
 import { incomingPortalLink, resolveDocumentReference } from './document-links.js?v=132';
 const incomingLink=incomingPortalLink(location);
-import { portalPaymentActions } from './portal-payments.js?v=123';
+import { portalPaymentActions } from './portal-payments.js?v=152';
 import { mountClientAccount } from './portal-account.js?v=132-links';
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import { getFirestore,doc,getDoc,onSnapshot,writeBatch,serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
@@ -22,6 +22,10 @@ function bindPdfButtons(){
   bindDecisionButtons();
   document.querySelectorAll('[data-print-document]').forEach(b=>b.onclick=()=>printPortalDocument(b.dataset.printDocument));
 }
+function invoicePaymentActions(business,invoice,compact=false){
+  return portalPaymentActions(business,{balance:invoice.balance,invoiceNumber:invoice.number,status:invoice.status,compact});
+}
+
 function printPortalDocument(key){
   const [type,id]=String(key||'').split(':');
   const row=({invoice:data.invoices,quote:data.quotes,contract:data.contracts,payment:data.payments,asset:data.assets}[type]||[]).find(x=>String(x.id)===id);
@@ -34,7 +38,8 @@ function printPortalDocument(key){
   const previousFocus=document.activeElement;
   const viewer=document.createElement('dialog');viewer.className='portal-document-viewer';
   viewer.setAttribute('aria-label','Documento '+(row.number||''));
-  viewer.innerHTML=`<div class="document-viewer-toolbar"><button type="button" data-back-portal>← Volver a Mi Oasis</button><strong>${esc(row.number||'Documento')}</strong><button type="button" data-print-current disabled>Imprimir / Guardar PDF</button></div><iframe title="Vista del documento" sandbox="allow-same-origin allow-modals"></iframe><p class="document-viewer-status" role="status">Preparando documento…</p>`;
+  const payment=type==='invoice'?invoicePaymentActions(data.business,row):'';
+  viewer.innerHTML=`<div class="document-viewer-header"><div class="document-viewer-toolbar"><button type="button" data-back-portal>← Volver a Mi Oasis</button><strong>${esc(row.number||'Documento')}</strong><button type="button" data-print-current disabled>Imprimir / Guardar PDF</button></div>${payment}</div><iframe title="Vista del documento" sandbox="allow-same-origin allow-modals"></iframe><p class="document-viewer-status" role="status">Preparando documento…</p>`;
   document.body.append(viewer);
   const frame=viewer.querySelector('iframe'),back=viewer.querySelector('[data-back-portal]'),print=viewer.querySelector('[data-print-current]'),status=viewer.querySelector('[role=status]');
   const close=()=>{viewer.close();viewer.remove();previousFocus?.focus?.();};
@@ -61,7 +66,7 @@ function render(){
     if(!row) throw new Error('Documento no disponible.');
     document.body.classList.add('shared-portal');
     const label=type==='invoice'?'Factura':'Cotización';
-    $('portalApp').innerHTML=`<header class="client-brand"><div class="client-brand-inner">${b.logo?`<img src="${esc(b.logo)}" alt="${esc(b.name||'Logo')}">`:''}<div><strong>${esc(b.name||'Portal del cliente')}</strong><span>Atención al cliente · Documentos</span></div><span class="client-badge">Portal del cliente</span></div></header><main class="client-document-shell"><section class="client-document-hero"><span class="client-eyebrow">SU DOCUMENTO ESTÁ LISTO</span><h1>Hola, ${esc(c.name||'bienvenido')}.</h1><p>Su ${label.toLowerCase()} está disponible. Ábrala para imprimirla o guardarla como PDF.</p><div class="client-document-details"><div><span>Documento</span><strong>${esc(row.number||label)}</strong></div><div><span>Total</span><strong>${money(row.total)}</strong></div><div><span>Estado</span><strong>${esc(row.status||'Emitida')}</strong></div></div></section><section class="client-preview-card"><div class="client-preview-title"><div><span class="client-eyebrow">VISTA PREVIA</span><h2>${label} ${esc(row.number||'')}</h2></div><span class="client-paper-label">PDF</span></div><button type="button" class="client-thumbnail-button" aria-label="Abrir ${label.toLowerCase()} ${esc(row.number||'')}"><span class="client-thumbnail-stage"><iframe title="Vista pequeña de ${label.toLowerCase()}" tabindex="-1" sandbox="allow-same-origin"></iframe></span><span class="client-thumbnail-caption">Abrir ${label.toLowerCase()} ↗</span></button><p class="client-preview-help">Al abrir el documento, podrá imprimirlo, guardarlo o volver a Mi Oasis con los botones de arriba.</p><button type="button" class="client-open-document">Abrir ${label.toLowerCase()}</button></section><footer class="client-document-footer">${esc(b.name||'')}<br>${esc([b.phone,b.email].filter(Boolean).join(' · '))}</footer></main>`;
+    $('portalApp').innerHTML=`<header class="client-brand"><div class="client-brand-inner">${b.logo?`<img src="${esc(b.logo)}" alt="${esc(b.name||'Logo')}">`:''}<div><strong>${esc(b.name||'Portal del cliente')}</strong><span>Atención al cliente · Documentos</span></div><span class="client-badge">Portal del cliente</span></div></header><main class="client-document-shell"><section class="client-document-hero"><span class="client-eyebrow">SU DOCUMENTO ESTÁ LISTO</span><h1>Hola, ${esc(c.name||'bienvenido')}.</h1><p>Su ${label.toLowerCase()} está disponible. Ábrala para imprimirla o guardarla como PDF.</p><div class="client-document-details"><div><span>Documento</span><strong>${esc(row.number||label)}</strong></div><div><span>Total</span><strong>${money(row.total)}</strong></div><div><span>Estado</span><strong>${esc(row.status||'Emitida')}</strong></div></div></section>${type==='invoice'?invoicePaymentActions(b,row):''}<section class="client-preview-card"><div class="client-preview-title"><div><span class="client-eyebrow">VISTA PREVIA</span><h2>${label} ${esc(row.number||'')}</h2></div><span class="client-paper-label">PDF</span></div><button type="button" class="client-thumbnail-button" aria-label="Abrir ${label.toLowerCase()} ${esc(row.number||'')}"><span class="client-thumbnail-stage"><iframe title="Vista pequeña de ${label.toLowerCase()}" tabindex="-1" sandbox="allow-same-origin"></iframe></span><span class="client-thumbnail-caption">Abrir ${label.toLowerCase()} ↗</span></button><p class="client-preview-help">Al abrir el documento, podrá imprimirlo, guardarlo o volver a Mi Oasis con los botones de arriba.</p><button type="button" class="client-open-document">Abrir ${label.toLowerCase()}</button></section><footer class="client-document-footer">${esc(b.name||'')}<br>${esc([b.phone,b.email].filter(Boolean).join(' · '))}</footer></main>`;
     if(type==='quote'){const area=document.createElement('section');area.className='client-preview-card';area.innerHTML=decisionButton(id);document.querySelector('.client-preview-card').after(area);bindDecisionButtons();}
     const open=()=>printPortalDocument(type+':'+id);
     document.querySelector('.client-thumbnail-button').onclick=open;
@@ -115,7 +120,7 @@ function renderTab(){
     const [kind,id]=selected.split(':');
     const highlighted=({invoice:data.invoices,quote:data.quotes}[kind]||[]).find(x=>String(x.id)===id);
     const recent=(data.services||[]).slice(0,3);
-    box.innerHTML=`${highlighted?`<div class="portal-featured"><span>Documento recibido por WhatsApp</span><h3>${kind==='invoice'?'Factura':'Cotización'} ${esc(highlighted.number)}</h3><p>${money(highlighted.total)} · ${esc(highlighted.status)}</p>${actionButtons(kind,id)}</div>`:''}<h3>Resumen de su cuenta</h3>${portalPaymentActions(data.business,{balance:data.summary?.balance})}<div class="overview-grid"><div><h4>Próximas citas y mantenimientos</h4>${next.length?next.map(agendaCard).join(''):empty('No hay citas ni mantenimientos programados.')}<p><button type="button" data-open-tab="maintenance" class="secondary">Ver agenda completa</button></p></div><div><h4>Facturas pendientes</h4>${pending.length?pending.slice(0,5).map(x=>`<div class="line"><span>${esc(x.number)} · ${esc(x.dueDate||'Sin vencimiento')}</span><b>${money(x.balance)}</b></div>`).join(''):empty('No tiene facturas pendientes.')}<h4>Servicios recientes</h4>${recent.length?recent.map(x=>`<div class="line"><span>${esc(x.date)}<br><b>${esc(x.title)}</b></span>${chip(x.status)}</div>`).join(''):empty('No hay servicios registrados.')}</div></div>`;
+    box.innerHTML=`${highlighted?`<div class="portal-featured"><span>Documento recibido por WhatsApp</span><h3>${kind==='invoice'?'Factura':'Cotización'} ${esc(highlighted.number)}</h3><p>${money(highlighted.total)} · ${esc(highlighted.status)}</p>${actionButtons(kind,id)}${kind==='invoice'?invoicePaymentActions(data.business,highlighted):''}</div>`:''}<h3>Resumen de su cuenta</h3>${portalPaymentActions(data.business,{balance:data.summary?.balance})}<div class="overview-grid"><div><h4>Próximas citas y mantenimientos</h4>${next.length?next.map(agendaCard).join(''):empty('No hay citas ni mantenimientos programados.')}<p><button type="button" data-open-tab="maintenance" class="secondary">Ver agenda completa</button></p></div><div><h4>Facturas pendientes</h4>${pending.length?pending.slice(0,5).map(x=>`<div class="line"><span>${esc(x.number)} · ${esc(x.dueDate||'Sin vencimiento')}</span><b>${money(x.balance)}</b></div>`).join(''):empty('No tiene facturas pendientes.')}<h4>Servicios recientes</h4>${recent.length?recent.map(x=>`<div class="line"><span>${esc(x.date)}<br><b>${esc(x.title)}</b></span>${chip(x.status)}</div>`).join(''):empty('No hay servicios registrados.')}</div></div>`;
     box.querySelectorAll('[data-open-tab]').forEach(b=>b.onclick=()=>{active=b.dataset.openTab;renderTab()});
     bindPdfButtons();
     return;
@@ -133,7 +138,7 @@ function renderTab(){
     box.innerHTML=`<h3>Contratos</h3>${rows.length?table(['Contrato','Fecha','Inicio','Terminación','Documento'],rows):empty('No hay contratos registrados.')}`;bindPdfButtons();return;
   }
   if(active==='invoices'){
-    const rows=(data.invoices||[]).map(x=>`<tr><td><b>${esc(x.number)}</b><br><small>${esc(x.serviceTitle)}</small></td><td>${esc(x.date)}</td><td>${esc(x.dueDate||'—')}</td><td>${money(x.total)}</td><td>${money(x.paid)}</td><td><b>${money(x.balance)}</b></td><td>${chip(x.status)}</td><td>${actionButtons('invoice',x.id)}${portalPaymentActions(data.business,{balance:x.balance,invoiceNumber:x.number,status:x.status,compact:true})}</td></tr>`);
+    const rows=(data.invoices||[]).map(x=>`<tr><td><b>${esc(x.number)}</b><br><small>${esc(x.serviceTitle)}</small></td><td>${esc(x.date)}</td><td>${esc(x.dueDate||'—')}</td><td>${money(x.total)}</td><td>${money(x.paid)}</td><td><b>${money(x.balance)}</b></td><td>${chip(x.status)}</td><td>${actionButtons('invoice',x.id)}${invoicePaymentActions(data.business,x,true)}</td></tr>`);
     box.innerHTML=`<h3>Facturas</h3>${rows.length?table(['Factura','Fecha','Vence','Total','Pagado','Balance','Estado','PDF'],rows):empty('No hay facturas disponibles.')}`;
     bindPdfButtons(); return;
   }
