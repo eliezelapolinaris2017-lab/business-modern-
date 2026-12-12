@@ -10,7 +10,8 @@ export function safePaymentUrl(value,method){
 export function portalPaymentActions(business,{balance,invoiceNumber='',status='',compact=false}={}){
   const amount=Number(balance);
   if(!Number.isFinite(amount)||amount<=0||/cancelad|anulad|void/i.test(status))return '';
-  const isOasis=/oasis/i.test(business?.name||'');
+  const businessName=String(business?.name||'').trim();
+  const isOasis=/oasis/i.test(businessName)||/^oacs pr$/i.test(businessName);
   const configured=business?.portalPaymentLinks||(isOasis?OASIS_PAYMENT_LINKS:{});
   const ath=safePaymentUrl(configured.ath,'ath');
   const card=safePaymentUrl(configured.card||(isOasis?OASIS_PAYMENT_LINKS.card:''),'card');
