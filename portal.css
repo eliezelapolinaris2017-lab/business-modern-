@@ -108,24 +108,7 @@ dialog.portal-document-viewer[open]{display:grid;grid-template-rows:auto minmax(
 .equipment-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:22px}.equipment-heading h3{margin-bottom:6px}.equipment-heading p{margin:0;color:#667085;font-size:16px;line-height:1.5}.equipment-count{background:#edf5fa;color:#23506a;border-radius:12px;padding:8px 13px;font-weight:700}.equipment-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.equipment-card{min-width:0;border:1px solid #dfe6ed;border-radius:18px;padding:22px;background:#fff;box-shadow:0 4px 16px #17203306}.equipment-card-top{display:flex;align-items:center;justify-content:space-between;gap:12px}.equipment-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:13px;background:#edf7fc;color:#15739c;font-size:25px}#portalApp .equipment-card h4{font-size:22px;line-height:1.3;margin:18px 0 4px}.equipment-brand{color:#667085;margin:0 0 18px;font-size:16px}.equipment-card dl,.equipment-sheet dl{margin:0}.equipment-card dl>div,.equipment-sheet dl>div{padding:10px 0}.equipment-card dt,.equipment-sheet dt{font-size:14px;color:#667085;margin-bottom:5px}.equipment-card dd,.equipment-sheet dd{margin:0;font-size:17px;line-height:1.5;overflow-wrap:anywhere;word-break:normal}.equipment-next{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:14px;background:#f3f7fa;border-radius:12px;margin:16px 0;color:#344054;font-size:15px}.equipment-details{border-top:1px solid #e8edf2;margin-bottom:14px}.equipment-details summary{cursor:pointer;padding:16px 0;font-size:17px;font-weight:700;min-height:48px}.equipment-details summary:focus-visible,.equipment-pdf:focus-visible{outline:3px solid #1683b6;outline-offset:3px}.equipment-pdf{width:100%;min-height:48px;background:#172d50;font-size:17px}.equipment-help{display:block;margin-top:10px;font-size:13px;line-height:1.5;color:#667085}.equipment-sheet dl>div{border-bottom:1px solid #e8edf2;break-inside:avoid}.equipment-sheet dd{font-size:16px}
 @media(max-width:700px){.equipment-grid{grid-template-columns:1fr}#portalApp .equipment-card{padding:18px}#portalApp .equipment-card .chip{font-size:14px}#portalApp .tabs{display:flex;overflow-x:auto;gap:8px;padding:3px 0 8px;scrollbar-width:thin}#portalApp .tabs button{flex:0 0 auto;width:auto;min-height:44px;padding:10px 15px;font-size:16px;white-space:nowrap}#portalApp .equipment-heading h3{font-size:25px}#portalApp .equipment-heading p{font-size:16px}}
 
-#portalApp {
-  --oasis-blue: #0963ce;
-  --oasis-sky-blue: #0073b4;
-}
 
-#portalApp .welcome {
-  background: linear-gradient(125deg, var(--oasis-blue), var(--oasis-sky-blue));
-}
-
-#portalApp .welcome span,
-#portalApp .welcome p {
-  color: #f1f8ff;
-}
-
-#portalApp #bookBtn,
-#portalApp .tabs button.active {
-  background: var(--oasis-blue);
-}
 
 #installAppGuide{width:min(440px,calc(100% - 28px));max-height:calc(100% - 28px);overflow:auto;border:1px solid #c7ddeb;border-radius:18px;padding:20px;color:#172033;background:#fff;box-shadow:0 18px 60px #132b4550}
 #installAppGuide::backdrop{background:#10283a88}
@@ -195,4 +178,94 @@ dialog.portal-document-viewer[open]{display:grid;grid-template-rows:auto minmax(
       url('./contador/libro-contable.webp');
   }
   #portalLogin .login-card { width: min(480px, calc(100% - 2.5rem)); margin: 0; }
+}
+
+/* Portal surfaces and controls use the palette of the Oasis header. */
+:root {
+  --portal-navy: #102c45;
+  --portal-ink: #142b40;
+  --portal-muted: #4c6377;
+  --portal-action: #12557d;
+  --portal-action-hover: #0e4566;
+  --portal-edge: #dbe6ee;
+  --portal-control-edge: #8ca9ba;
+  --portal-tint: #edf4f9;
+  --portal-page: #f2f6fa;
+  --portal-radius: .75rem;
+  color: var(--portal-ink);
+  background: var(--portal-page);
+}
+
+#portalApp, body.shared-portal { background: var(--portal-page); color: var(--portal-ink); }
+#portalApp .welcome {
+  background: var(--portal-navy);
+  border: 1px solid var(--portal-navy);
+  border-radius: var(--portal-radius);
+  color: #fff;
+}
+#portalApp .welcome span, #portalApp .welcome p { color: #c1e5f8; }
+#portalApp .contact { border-color: rgb(193 229 248 / 24%); }
+
+#portalLogin .login-card,
+#portalApp :is(.metric,.panel,.overview-grid > div,.agenda-card,.equipment-card),
+.client-preview-card, .client-document-hero, .portal-payment-options,
+.quote-decision, #installAppGuide {
+  border: 1px solid var(--portal-edge);
+  border-radius: var(--portal-radius);
+  background: #fff;
+  box-shadow: 0 3px 12px rgb(16 44 69 / 5%);
+}
+#portalApp :is(.portal-featured,.empty,.focus,.chip,.equipment-count),
+.client-document-details, .legacy-access, .wizard-destination {
+  background: var(--portal-tint);
+  border-color: var(--portal-edge);
+  color: var(--portal-ink);
+}
+#portalApp :is(.metric small,.metric span,.agenda-card p,.equipment-heading p),
+.wizard-description, .wizard-hint, .client-preview-help { color: var(--portal-muted); }
+#portalApp .agenda-card.overdue { border-inline-start: 3px solid #b45309; }
+
+#portalApp button, .account-wizard .wizard-primary, .legacy-access button,
+.portal-payment-buttons a, .client-open-document, .equipment-pdf,
+.document-viewer-toolbar button, .quote-decision button[value=accept] {
+  background: var(--portal-action);
+  color: #fff;
+  border: 1px solid transparent;
+  border-radius: .5rem;
+  box-shadow: none;
+}
+#portalApp :is(button.secondary,.tabs button:not(.active)),
+#installAppGuide button, .document-viewer-toolbar [data-back-portal],
+.quote-decision button:not([value=accept]):not([value=reject]) {
+  background: #fff;
+  color: var(--portal-action);
+  border: 1px solid var(--portal-control-edge);
+  border-radius: .5rem;
+}
+#portalApp .tabs button.active, #installAppGuide button[aria-pressed="true"] {
+  background: var(--portal-navy);
+  border-color: var(--portal-navy);
+  color: #fff;
+}
+#portalApp .portal-hero-actions button { font-size: 1rem; min-height: 44px; }
+.account-wizard .wizard-link { color: var(--portal-action); }
+.wizard-progress .done { background: var(--portal-action); }
+.quote-decision button[value=reject] { border-radius: .5rem; }
+#portalApp button:focus-visible, #portalLogin button:focus-visible,
+#installAppGuide button:focus-visible, .portal-payment-buttons a:focus-visible,
+.document-viewer-toolbar button:focus-visible, .quote-decision button:focus-visible {
+  outline: 3px solid #67b7e2;
+  outline-offset: 2px;
+}
+@media (hover:hover) {
+  #portalApp button:not(.secondary):not(:disabled):hover,
+  .portal-payment-buttons a:hover, .client-open-document:hover,
+  .account-wizard .wizard-primary:not(:disabled):hover {
+    background: var(--portal-action-hover);
+    color: #fff;
+  }
+  #portalApp button.secondary:not(:disabled):hover,
+  #installAppGuide button:not([aria-pressed="true"]):hover {
+    background: var(--portal-tint);
+  }
 }
