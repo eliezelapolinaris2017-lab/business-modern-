@@ -37,7 +37,7 @@ export function mountClientAccount({app,db,openPortal}){
   if(!host)return;
   const legacy=document.getElementById('legacyAccess');
   const panel=document.createElement('section');panel.className='account-wizard';panel.setAttribute('aria-label','Acceso a tu cuenta');
-  host.querySelector('.brand-mark')?.after(panel);
+  host.prepend(panel);
   const params=new URLSearchParams(location.search);
   let saved={};try{saved=JSON.parse(sessionStorage.getItem('oasisAccountProgress')||'{}');}catch{}
   let invitation=params.get('access')||params.get('token')||decodeURIComponent((location.hash||'').slice(1).split('/')[0]||'')||saved.invitation||'';
