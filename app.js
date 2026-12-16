@@ -724,19 +724,20 @@ function nav(){const ind=industry();$('sideNav').innerHTML=ind.nav.filter(v=>v!=
 function input(label,id,type='text',val='',cls='',step=''){const extra=type==='number'?(step?` step="${step}" min="0"`:' step="0.01" min="0"'):'';return `<div class="${cls}"><label>${esc(label)}</label><input id="${id}" type="${type}" value="${esc(val)}" placeholder="${esc(label)}"${extra}></div>`;}
 function select(label,id,opts,val='',cls=''){return `<div class="${cls}"><label>${esc(label)}</label><select id="${id}">${opts.map(o=>`<option value="${esc(o.value)}" ${String(o.value)===String(val)?'selected':''}>${esc(o.label)}</option>`).join('')}</select></div>`;}
 
-function searchableClientSelect(label,id,val=''){
+function searchableClientSelect(label,id,val='',invoiceClient=null){
   const clients=state.clients||[];
-  const selectedId=val || clients[0]?.id || '';
+  const selectedId=invoiceClient ? val : val || clients[0]?.id || '';
   const selected=clients.find(c=>c.id===selectedId)||{};
-  return `<div class="client-combo">
-    <label>${esc(label)}</label>
+  return `<div class="client-combo${invoiceClient?' wizard-customer':''}">
+    <label for="${id}Search">${esc(label)}</label>
     <div class="client-combo-wrap">
       <span class="client-combo-icon">⌕</span>
       <input id="${id}Search" class="client-combo-input" type="search" autocomplete="off"
         placeholder="Escribe nombre, teléfono o email..."
-        value="${esc(selected.name||'')}">
+        value="${esc(selected.name||invoiceClient?.name||'')}">
       <button class="client-combo-clear" type="button" data-client-combo-clear="${id}" title="Limpiar">×</button>
-      <select id="${id}" class="client-combo-select" tabindex="-1" aria-hidden="true">
+      <select id="${id}" class="client-combo-select" tabindex="-1" aria-hidden="true" hidden>
+        ${invoiceClient&&!clients.some(c=>c.id===selectedId)?`<option value="${esc(selectedId)}">${esc(invoiceClient.name||'Selecciona un cliente')}</option>`:''}
         ${clients.map(c=>`<option value="${esc(c.id)}" ${c.id===selectedId?'selected':''}>${esc(c.name||'Cliente')}</option>`).join('')}
       </select>
       <div id="${id}Results" class="client-combo-results" hidden></div>
@@ -752,7 +753,7 @@ function syncClientCombo(id){
   const c=clientBy(selectEl.value);
   input.value=c.name||'';
 }
-function bindClientCombo(id){
+function bindClientCombo(id,{invoice=false}={}){
   const selectEl=$(id), input=$(id+'Search'), box=$(id+'Results');
   if(!selectEl||!input||!box)return;
   const clear=document.querySelector('[data-client-combo-clear="'+id+'"]');
@@ -761,9 +762,15 @@ function bindClientCombo(id){
     let rows=[...(state.clients||[])];
     if(q){
       const parts=q.split(' ').filter(Boolean);
-      rows=rows.filter(c=>parts.every(p=>clientComboHaystack(c).includes(p)));
+      rows=rows.filter(c=>{
+        if(parts.every(p=>clientComboHaystack(c).includes(p)))return true;
+        if(!invoice)return false;
+        const initials=q.replace(/[. ]/g,'');
+        const name=clientSearchNormalize(c.name).split(' ').filter(Boolean).map(word=>word[0]).join('');
+        return /^[a-z]{2,}$/.test(initials) && name.startsWith(initials);
+      });
     }
-    rows=rows.slice(0,15);
+    if(!invoice || !q)rows=rows.slice(0,15);
     box.innerHTML=rows.length?rows.map(c=>`<button type="button" class="client-combo-option" data-client-combo-id="${esc(c.id)}">
       <b>${esc(c.name||'Cliente')}</b>
       <small>${esc([c.phone,c.email,c.city].filter(Boolean).join(' · '))}</small>
@@ -772,27 +779,32 @@ function bindClientCombo(id){
     box.querySelectorAll('[data-client-combo-id]').forEach(btn=>btn.onclick=()=>{
       selectEl.value=btn.dataset.clientComboId;
       syncClientCombo(id);
+      delete input.dataset.unselected;
       box.hidden=true;
       selectEl.dispatchEvent(new Event('change',{bubbles:true}));
     });
   };
   input.onfocus=draw;
-  input.oninput=draw;
+  input.oninput=()=>{
+    if(invoice){selectEl.value='';input.dataset.unselected='true';}
+    draw();
+  };
   input.onkeydown=e=>{
-    if(e.key==='Escape') box.hidden=true;
-    if(e.key==='Enter'){
+    if(e.key==='Escape' && !box.hidden){box.hidden=true;e.stopPropagation();}
+    if(e.key==='Enter' && !box.hidden){
       const first=box.querySelector('[data-client-combo-id]');
-      if(first){e.preventDefault();first.click();}
+      if(invoice)e.preventDefault();
+      if(first && (!invoice || box.querySelectorAll('[data-client-combo-id]').length===1)){e.preventDefault();first.click();}
     }
   };
   input.onblur=()=>setTimeout(()=>{box.hidden=true;},180);
   if(clear) clear.onclick=()=>{
     input.value='';
     selectEl.value='';
-    draw();
+    input.oninput();
     input.focus();
   };
-  syncClientCombo(id);
+  if(!invoice)syncClientCombo(id);
 }
 function bindSearchableClientFields(){
   bindClientCombo('sClient');
@@ -3188,10 +3200,7 @@ function newInvoiceWizardHtml(inv,items){
   <section data-invoice-step>
     <h3 tabindex="-1">Cliente y fechas</h3>
     <div class="wizard-customer-fields">
-      <label class="wizard-customer">Cliente<select id="edit_invoice_clientId">
-        <option value="">Selecciona un cliente</option>
-        ${state.clients.map(client=>`<option value="${esc(client.id)}">${esc(client.name)}</option>`).join('')}
-      </select></label>
+      ${searchableClientSelect('Cliente','edit_invoice_clientId','',{})}
       <label>Fecha de factura<input id="edit_invoice_date" type="date" value="${esc(inv.date)}"></label>
       <label>Vencimiento<input id="edit_invoice_dueDate" type="date" value="${esc(inv.dueDate)}"></label>
     </div>
@@ -3319,10 +3328,6 @@ function editInvoiceRecord(id){
   const items=creating?[{description:'',qty:1,price:''}]:(Array.isArray(inv.items)&&inv.items.length)?inv.items:[{description:inv.serviceTitle||'Servicio',qty:1,price:totals.subtotal||inv.total||0}];
   const originalClientId=inv.clientId||'';
   const originalClientName=creating?'':invoiceClientName(inv);
-  const clientOptions=state.clients.map(client=>({value:client.id,label:client.name}));
-  if(!clientOptions.some(option=>option.value===originalClientId)){
-    clientOptions.unshift({value:originalClientId,label:originalClientName||'Sin cliente vinculado'});
-  }
   const originalTitle=[inv.serviceTitle,inv.serviceType,inv.invoiceType].map(value=>String(value||'').trim()).find(Boolean)||'';
   m.querySelector('.edit-head .pill').textContent=creating?'Facturación':'Editar';
   $('editTitle').textContent=creating?'Nueva factura':`Editar factura ${inv.number||''}`;
@@ -3333,7 +3338,7 @@ function editInvoiceRecord(id){
      ${input('Número de factura','edit_invoice_number','text',inv.number||'')}
     ${input('Fecha','edit_invoice_date','date',inv.date||today())}
     ${input('Vencimiento','edit_invoice_dueDate','date',inv.dueDate||'')}
-    ${select('Cliente','edit_invoice_clientId',clientOptions,originalClientId)}
+    ${searchableClientSelect('Cliente','edit_invoice_clientId',originalClientId,{name:originalClientName})}
     ${input('Título de la factura','edit_invoice_serviceTitle','text',originalTitle,'wide')}
     <div class="wide"><div class="invoice-edit-head"><label>Partidas de la factura</label><button id="edit_addInvoiceLine" type="button" class="ghost">+ Añadir partida</button></div><div id="editInvoiceItemsBox" class="service-lines">${invoiceEditorItemsHtml(items)}</div></div>
     ${input('IVU %','edit_invoice_taxPercent','number',Number(inv.taxPercent??profile().tax??0))}
@@ -3352,6 +3357,7 @@ function editInvoiceRecord(id){
   const save=async()=>{
     if(editing.savingInvoice)return;
     try{
+      if($('edit_invoice_clientIdSearch')?.dataset.unselected)throw Error('Selecciona un cliente de los resultados.');
       const selectedClientId=$('edit_invoice_clientId').value;
       const {client,date,dueDate}=creating?readNewInvoiceCustomer():{
         client:clientBy(selectedClientId),
@@ -3405,6 +3411,7 @@ function editInvoiceRecord(id){
   saveButton.onclick=save;
   $('editForm').onsubmit=event=>{event.preventDefault();save();};
   ['edit_invoice_subtotal','edit_invoice_ivu','edit_invoice_total'].forEach(x=>{const el=$(x);if(el){el.readOnly=true;el.tabIndex=-1;}});
+  bindClientCombo('edit_invoice_clientId',{invoice:true});
   bindInvoiceEditor(creating);
   m.classList.remove('hidden');
   if(creating){
