@@ -92,8 +92,9 @@ function render(){
   const contact=[['Teléfono',c.phone],['Correo electrónico',c.email],['Dirección',c.address],['Municipio',c.city]].filter(([,value])=>String(value||'').trim());
   $('clientContact').innerHTML='<strong>Mis datos</strong><br>'+ (contact.length?contact.map(([label,value])=>esc(label)+': '+esc(value)).join('<br>'):'No hay información de contacto registrada.');
   const businessLogo=$('businessLogo');
-  const oasisPortal=!b.name || /\boasis\b/i.test(b.name);
+  const oasisPortal=!(b.name||'').trim() || /\b(?:oasis|oacs)\b/i.test(b.name);
   if(oasisPortal)$('businessName').textContent='Oasis Service Puerto Rico';
+  $('businessSlogan').classList.toggle('hidden',oasisPortal);
   businessLogo.src=oasisPortal?new URL('./contador/oasis-logo-blanco.webp',import.meta.url).href:b.logo||'';
   businessLogo.alt=oasisPortal?'Logo de Oasis':'Logo de '+(b.name||'la empresa');
   businessLogo.classList.toggle('hidden',!oasisPortal&&!b.logo);

@@ -64,11 +64,11 @@ dialog.portal-document-viewer[open]{display:grid;grid-template-rows:auto minmax(
 /* Readable client account on phones, including Safari's desktop viewport. */
 @media screen and (max-width:800px), screen and (hover:none) and (pointer:coarse) and (max-width:1100px){
   #portalApp{font-size:21px;line-height:1.55;overflow-wrap:anywhere}
-  #portalApp header{position:static;display:flex;flex-direction:column;align-items:stretch;padding:18px 16px;gap:18px}
+  #portalApp header:not(.oasis-portal-hero){position:static;display:flex;flex-direction:column;align-items:stretch;padding:18px 16px;gap:18px}
   #portalApp .brand{min-width:0;gap:12px}
   #portalApp .brand img{flex-shrink:0}
   #portalApp .brand h1{font-size:25px;line-height:1.3}
-  #portalApp .header-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:10px}
+  #portalApp .header-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   #portalApp button{font-size:20px;line-height:1.35;min-height:54px;white-space:normal;padding:13px 12px}
   #portalApp main{width:calc(100% - 24px);margin:16px auto}
   #portalApp .welcome{display:flex;flex-direction:column;padding:22px 18px;gap:16px}
