@@ -1,7 +1,7 @@
 import { incomingPortalLink, resolveDocumentReference } from './document-links.js?v=132';
 const incomingLink=incomingPortalLink(location);
 import { portalPaymentActions } from './portal-payments.js?v=152';
-import { mountClientAccount } from './portal-account.js?v=132-links';
+import { mountClientAccount } from './portal-account.js?v=133-oasis-header';
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import { getFirestore,doc,getDoc,onSnapshot,writeBatch,serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from './firebase-config.js';
@@ -91,7 +91,12 @@ function render(){
   $('lastUpdate').textContent='Información actualizada: '+new Date(d.updatedAt).toLocaleString('es-PR');
   const contact=[['Teléfono',c.phone],['Correo electrónico',c.email],['Dirección',c.address],['Municipio',c.city]].filter(([,value])=>String(value||'').trim());
   $('clientContact').innerHTML='<strong>Mis datos</strong><br>'+ (contact.length?contact.map(([label,value])=>esc(label)+': '+esc(value)).join('<br>'):'No hay información de contacto registrada.');
-  if(b.logo){$('businessLogo').src=b.logo;$('businessLogo').classList.remove('hidden');}
+  const businessLogo=$('businessLogo');
+  const oasisPortal=!b.name || /\boasis\b/i.test(b.name);
+  if(oasisPortal)$('businessName').textContent='Oasis Service Puerto Rico';
+  businessLogo.src=oasisPortal?new URL('./contador/oasis-logo-blanco.webp',import.meta.url).href:b.logo||'';
+  businessLogo.alt=oasisPortal?'Logo de Oasis':'Logo de '+(b.name||'la empresa');
+  businessLogo.classList.toggle('hidden',!oasisPortal&&!b.logo);
   $('bookBtn').classList.toggle('hidden',!b.calendarUrl);$('bookBtn').onclick=()=>window.open(b.calendarUrl,'_blank','noopener');
   let phone=String(b.whatsapp||b.phone||'').replace(/\D/g,'');if(phone.length===10)phone='1'+phone;
   $('requestBtn').classList.toggle('hidden',!/^\d{11,15}$/.test(phone));
