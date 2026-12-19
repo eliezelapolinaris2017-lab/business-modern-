@@ -6,7 +6,7 @@ import { inventoryQuantity, inventoryCents, receiveStock, consumeStock } from '.
 import {billingRankYears, customerBillingRank} from './client-billing-rank.js?v=1';
 import { classifyInvoiceLabor, laborCategories, laborOptions } from './invoice-labor.js?v=5';
 import { laborToday, renderInvoiceLabor } from './labor-report.js?v=3';
-import { maintenanceReminder, clientRecoveryInfo, showRecoveryDialog, showPortalInviteDialog } from './client-outreach.js?v=149';
+import { maintenanceRecoveryOffer, followupMaintenanceOffer, maintenanceReminder, clientRecoveryInfo, showRecoveryDialog, showPortalInviteDialog } from './client-outreach.js?v=150-recovery';
 import { numericPurchaseNumber, nextPurchaseSequence, purchaseOrderHtml } from './purchase-order.js?v=137';
 import { shortDocumentLink } from './document-links.js?v=132';
 import { nextInvoiceNumber } from './invoice-number.js?v=132';
@@ -4041,9 +4041,11 @@ Quedamos atentos para ayudarle y coordinar los próximos pasos.
 
 Gracias por considerar a Oasis Air Cleaner Services LLC.`;
   }
-  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Puerto_Rico',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Puerto_Rico',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const overdue=/^\d{4}-\d{2}-\d{2}$/.test(f.dueDate||'')&&f.dueDate<today&&f.status!=='Completado';
-  return maintenanceReminder(name,profile().confirmafyCalendarUrl,overdue);
+  const business=profile();
+  if(followupMaintenanceOffer(f,business,today))return maintenanceRecoveryOffer(name,business.confirmafyCalendarUrl);
+  return maintenanceReminder(name,business.confirmafyCalendarUrl,overdue);
 }
 function followupWhatsappUrl(f){
   const c=clientBy(f.clientId||'');

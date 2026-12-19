@@ -16,7 +16,7 @@ export function clientRecoveryInfo(client,services,now=new Date()){
 }
 export function recoveryMessage(client,services,business={},now=new Date()){
   const name=String(client.name||'').trim();
-  if(!/oasis/i.test(business.businessName||'')){
+  if(!/\b(?:oasis|oacs)\b/i.test(business.businessName||'')){
     const latest=latestClientService(client.id,services,now);
     const month=latest?new Date(latest.date+'T12:00:00-04:00').toLocaleDateString('es-PR',{month:'long',year:'numeric'}):'';
     const history=month?`Según nuestro registro, ${isMaintenance(latest)?'el último mantenimiento de tu aire':'tu último servicio con nosotros'} fue en ${month}. `:'';
@@ -27,8 +27,33 @@ export function recoveryMessage(client,services,business={},now=new Date()){
   const cutoff=new Date(now);
   cutoff.setUTCMonth(cutoff.getUTCMonth()-6);
   const overdue=latest&&new Date(latest.date+'T12:00:00-04:00')<=cutoff;
-  return maintenanceReminder(name,business.confirmafyCalendarUrl,overdue);
+  return overdue ? maintenanceRecoveryOffer(name,business.confirmafyCalendarUrl,now) : maintenanceReminder(name,business.confirmafyCalendarUrl,false);
 }
+export function maintenanceRecoveryOffer(name, booking, now = new Date()){
+  const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Puerto_Rico'}).format(now);
+  const [year,month,day]=date.split('-').map(Number);
+  const next=new Date(Date.UTC(year,month,1,12));
+  const lastDay=new Date(Date.UTC(year,month+1,0,12)).getUTCDate();
+  next.setUTCDate(Math.min(day,lastDay));
+  const expires=new Intl.DateTimeFormat('es-PR',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(next);
+  return `Hola${name?', '+name:''}. 👋 Te escribimos de Oasis Services PR. Tu mantenimiento preventivo está vencido y queremos ayudarte a retomarlo.
+
+Te ofrecemos un descuento especial de reactivación. Tu mantenimiento preventivo de mini split queda en $45.00 por unidad desde esta visita. Puedes conservar esa tarifa de por vida mientras realices el mantenimiento preventivo con Oasis cada 6 meses, sin interrupciones.
+
+La oferta es válida hasta el ${expires}. Para redimirla, coordina y realiza tu mantenimiento dentro de ese plazo.
+
+📅 Agenda aquí
+${booking||'https://confirmafy.com/oasis-services-pr'}`;
+}
+
+export function followupMaintenanceOffer(followup, business, today){
+  return /\b(?:oasis|oacs)\b/i.test(business.businessName||'')
+    && [followup.type, followup.title].some(value=>/mantenimiento/i.test(value||''))
+    && !/^(?:completad[oa]|cancelad[oa]|anulad[oa])$/i.test(String(followup.status||'').trim())
+    && /^\d{4}-\d{2}-\d{2}$/.test(followup.dueDate||'')
+    && followup.dueDate<today;
+}
+
 export function maintenanceReminder(name,booking,overdue){
   const greeting=name?'Hola, '+name+'.':'Hola.';
   const reminder=overdue
