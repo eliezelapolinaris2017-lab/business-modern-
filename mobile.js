@@ -3,7 +3,7 @@ import { setupMobileStripe } from './mobile-stripe.js?v=3';
 import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
 import { parseServiceRequest, exportServiceRequest, serviceRequestNotes, findRequestClient, requestPhone, acceptedOasisRewards } from './service-request-import.js?v=2';
 import { inventoryQuantity, inventoryCents, consumeStock } from './inventory.js?v=1';
-import { maintenanceReminder } from './client-outreach.js?v=149';
+import { maintenanceRecoveryOffer, followupMaintenanceOffer, maintenanceReminder } from './client-outreach.js?v=150-recovery';
 import { laborOptions } from './invoice-labor.js?v=5';
 import { laborToday, renderInvoiceLabor } from './labor-report.js?v=3';
 import { shortDocumentLink } from './document-links.js?v=132';
@@ -695,9 +695,11 @@ Quedamos atentos para ayudarle y coordinar los próximos pasos.
 
 Gracias por considerar a Oasis Air Cleaner Services LLC.`;
   }
-  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Puerto_Rico',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Puerto_Rico',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const overdue=/^\d{4}-\d{2}-\d{2}$/.test(f.dueDate||'')&&f.dueDate<today&&f.status!=='Completado';
-  return maintenanceReminder(name,(state.profile||{}).confirmafyCalendarUrl,overdue);
+  const business=(state.profile||{});
+  if(followupMaintenanceOffer(f,business,today))return maintenanceRecoveryOffer(name,business.confirmafyCalendarUrl);
+  return maintenanceReminder(name,business.confirmafyCalendarUrl,overdue);
 }
 function followCard(f){ const c = clientBy(f.clientId); const phone = phoneLink(c); const text=mobileFollowupMessage(f,c); return `<div class="row-card"><div class="top"><div><h4>${esc(f.title || f.type || 'Seguimiento')}</h4><p>${esc(f.clientName || c.name || 'Cliente')} · ${esc(f.dueDate || 'Sin fecha')}</p></div>${statusBadge(followStatus(f))}</div><p>${esc(f.type || '')} · cada ${esc(f.intervalMonths || 6)} meses</p><div class="actions">${phone ? `<a href="${phone}?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<button data-complete-follow="${esc(f.id)}" type="button">Completar</button><button class="danger" data-delete-follow="${esc(f.id)}" type="button">Borrar</button></div></div>`; }
 
