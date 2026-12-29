@@ -1,6 +1,6 @@
 import {showPaymentReference,readPaymentReference} from './payment-reference.js?v=1';
 import { setupMobileStripe } from './mobile-stripe.js?v=3';
-import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
+import { rewardsState, rewardsAsk, rewardsDashboard, rewardsHistoryText } from './oasis-rewards.js?v=2';
 import { parseServiceRequest, exportServiceRequest, serviceRequestNotes, findRequestClient, requestPhone, acceptedOasisRewards } from './service-request-import.js?v=2';
 import { inventoryQuantity, inventoryCents, consumeStock } from './inventory.js?v=1';
 import { maintenanceRecoveryOffer, followupMaintenanceOffer, maintenanceReminder } from './client-outreach.js?v=150-recovery';
@@ -17,7 +17,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from
 import { getFirestore, collection, doc, getDoc, getDocsFromServer, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, runTransaction, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v162';
+const APP_VERSION = 'v164-rewards';
 let importedRequest = null;
 let deferredInstallPrompt = null;
 let updateWaiting = null;
@@ -714,7 +714,7 @@ function renderFollowups(){
 }
 const rewardsToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Puerto_Rico',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 function rewardsMobileLink(c,s){const link=phoneLink(c);return link?link+'?text='+encodeURIComponent(maintenanceReminder(c.name,(state.profile||{}).confirmafyCalendarUrl,s.review)):'';}
-function rewardsMobileBadge(c){const s=rewardsState(c,state.invoices,state.payments,rewardsToday());return '<p><span class="badge">Oasis Rewards</span> · '+esc(s.level)+' · '+s.visits+' visitas pagadas · '+(s.review?'Revisión requerida':'Próxima visita: $'+s.low+' / $'+s.high)+'</p>';}
+function rewardsMobileBadge(c){const s=rewardsState(c,state.invoices,state.payments,rewardsToday());return '<details><summary><span class="badge">Oasis Rewards</span> · '+esc(s.level)+' · '+s.visits+' visitas pagadas · '+(s.review?'Revisión requerida':'Próxima visita: $'+s.low+' / $'+s.high)+'</summary><p>'+esc(rewardsHistoryText(s)).replace(/\n/g,'<br>')+'</p></details>';}
 function renderClients(){
   const rw=$('mRewardsDashboard');if(rw){const open=rw.querySelector('details')?.open;rw.innerHTML=rewardsDashboard(state.clients,state.invoices,state.payments,rewardsToday(),esc,rewardsMobileLink);if(open)rw.querySelector('details').open=true;}
   const q = String($('mClientSearch')?.value || '').toLowerCase();
@@ -725,8 +725,9 @@ function renderClients(){
 function renderHistory(){
   const q = String($('mHistorySearch')?.value || '').toLowerCase();
   const items = [];
-  state.invoices.forEach(i => items.push({ invoiceId:i.id,date:i.date, type:'Factura', title:i.number, client:i.clientName, detail:`${i.serviceTitle || i.invoiceType || 'Servicio'} · ${money(i.total)} · ${invoiceStatus(i)}` }));
-  state.payments.forEach(p => items.push({ date:p.date, type:'Cobro', title:p.invoiceNumber, client:'', detail:[p.method||'Pago',p.reference,money(p.amount)].filter(Boolean).join(' · ') }));
+  const rewardInvoices=new Set(state.clients.flatMap(c=>(rewardsState(c,state.invoices,state.payments,rewardsToday())?.history||[]).flatMap(v=>v.invoices.map(i=>i.id))));
+  state.invoices.forEach(i => items.push({ invoiceId:i.id,date:i.date, type:'Factura', title:i.number, client:i.clientName, detail:`${i.serviceTitle || i.invoiceType || 'Servicio'} · ${money(i.total)} · ${invoiceStatus(i)}${rewardInvoices.has(i.id)?' · Visita Oasis Rewards reconocida':''}` }));
+  state.payments.forEach(p => {const invoice=state.invoices.find(i=>i.id===p.invoiceId);items.push({ date:p.date, type:'Cobro', title:p.invoiceNumber, client:invoice?.clientName||clientBy(invoice?.clientId).name||'', detail:[p.method||'Pago',p.reference,money(p.amount)].filter(Boolean).join(' · ') });});
   state.followups.forEach(f => items.push({ date:f.dueDate, type:'Seguimiento', title:f.title || f.type, client:f.clientName, detail:`${followStatus(f)} · ${f.type || ''}` }));
   state.services.forEach(s => items.push({ date:s.date, type:'Servicio', title:s.title || s.serviceType || 'Servicio', client:s.clientName, detail:`${s.status || ''} · ${money(s.amount)}` }));
   const rows = items.filter(x => [x.title,x.client,x.detail,x.type].join(' ').toLowerCase().includes(q)).sort((a,b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0,80);

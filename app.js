@@ -1,7 +1,7 @@
 import {reportCsv,reportPdf} from './report-export.mjs?v=1';
 import { paymentReferenceLabel, showPaymentReference, readPaymentReference } from './payment-reference.js?v=1';
 import { setupMobileStripe } from './mobile-stripe.js?v=4';
-import { rewardsState, rewardsAsk, rewardsDashboard } from './oasis-rewards.js?v=1';
+import { rewardsState, rewardsAsk, rewardsDashboard, rewardsHistoryText } from './oasis-rewards.js?v=2';
 import { inventoryQuantity, inventoryCents, receiveStock, consumeStock } from './inventory.js?v=1';
 import {billingRankYears, customerBillingRank} from './client-billing-rank.js?v=1';
 import { classifyInvoiceLabor, laborCategories, laborOptions } from './invoice-labor.js?v=5';
@@ -2433,7 +2433,8 @@ async function add(c,data){if(!canCreate(c)){alert(`Límite alcanzado en plan ${
 function showClientSummary(id){
   const c=clientBy(id); if(!c.id) return;
   const cs=clientSummary(c);
-  alert(`${c.name}\n\nServicios: ${cs.services}\nFacturas: ${cs.invoices}\nActivos: ${cs.assets}\nCobrado: ${money(cs.paid)}\nBalance: ${money(cs.balance)}\n\nContacto: ${c.phone||''}\n${c.email||''}\n${c.address||''}${c.accessNotes?'\nReferencia: '+c.accessNotes:''}`);
+  const rewards=rewardsHistoryText(rewardsState(c,state.invoices,state.payments,rewardsToday()));
+  alert(`${c.name}\n\nServicios: ${cs.services}\nFacturas: ${cs.invoices}\nActivos: ${cs.assets}\nCobrado: ${money(cs.paid)}\nBalance: ${money(cs.balance)}${rewards?'\n\n'+rewards:''}\n\nContacto: ${c.phone||''}\n${c.email||''}\n${c.address||''}${c.accessNotes?'\nReferencia: '+c.accessNotes:''}`);
 }
 async function duplicateService(id){
   const s=state.services.find(x=>x.id===id); if(!s) return;
