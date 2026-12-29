@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="assets/logo.png" />
   <link rel="stylesheet" href="mobile.css?v=116" />
   <link rel="stylesheet" href="mobile-field.css?v=136" />
-  <link rel="stylesheet" href="mobile-jobs.css?v=1" />
+  <link rel="stylesheet" href="mobile-jobs.css?v=2" />
 <script>
 (()=>{const incoming=new URL(location.href);if(incoming.searchParams.has('access')||incoming.searchParams.has('token')){const portal=new URL('./portal/',incoming);portal.search=incoming.search;portal.hash=incoming.hash;location.replace(portal);}})();
 </script>
@@ -113,8 +113,8 @@
     </header>
 
     <section id="mDashboard" class="mobile-view active">
-      <div class="field-heading"><span>OPERACIÓN MÓVIL</span><h2>Tu día, bajo control.</h2><p>Consulta tus trabajos, factura y atiende a tus clientes.</p></div>
-      <div class="quick-grid field-shortcuts"><button data-tab="mInvoice" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16 M4 12h16"/></svg><span>Nueva factura</span></button><button data-tab="mServices" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v14H3z M8 7V3h8v4 M3 12h18 M10 12v3h4v-3"/></svg><span>Mis trabajos</span></button><button data-tab="mClients" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M18 8a3 3 0 0 1 0 6 M22 21v-2a4 4 0 0 0-3-4"/></svg><span>Clientes</span></button><button data-tab="mFollowups" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"/></svg><span>Seguimientos</span></button></div>
+      <div class="field-heading"><span>OPERACIÓN MÓVIL</span><h2>Tu día, bajo control.</h2><p>Cotiza, factura y atiende a tus clientes.</p></div>
+      <div class="quick-grid field-shortcuts"><button data-tab="mInvoice" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16 M4 12h16"/></svg><span>Nueva factura</span></button><button data-tab="mQuotes" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v14H3z M8 7V3h8v4 M3 12h18 M10 12v3h4v-3"/></svg><span>Cotizaciones</span></button><button data-tab="mClients" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M18 8a3 3 0 0 1 0 6 M22 21v-2a4 4 0 0 0-3-4"/></svg><span>Clientes</span></button><button data-tab="mFollowups" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"/></svg><span>Seguimientos</span></button></div>
       <div class="mobile-hero">
         <span>RESUMEN DEL NEGOCIO</span>
         <h2 id="mMonthNet">$0.00</h2>
@@ -131,35 +131,30 @@
       </div>
     </section>
 
-    <section id="mServices" class="mobile-view">
-      <div class="jobs-hero"><div><small>OPERACIONES</small><h2>Mis trabajos</h2><p>Agenda, ejecución y facturación.</p></div><button id="mJobNew" type="button" class="primary">+ Trabajo</button></div>
-      <div id="mJobStats" class="jobs-stats" aria-label="Resumen de trabajos"></div>
-      <details id="mJobCalendar" class="mobile-card jobs-panel"><summary>Calendarios y solicitudes</summary><p class="muted">Abre tu agenda o importa citas desde un archivo .ics. Revisa y confirma el cliente antes de crear el trabajo.</p><div id="mJobLinks" class="actions"></div><label>Importar calendario (.ics)<input id="mJobICS" type="file" accept=".ics,text/calendar"></label><div id="mJobCalendarList"></div><button data-tab="mClients" type="button" class="ghost-btn">Solicitudes de Oasis / clientes</button></details>
-      <div id="mJobFormPanel" class="mobile-card jobs-panel" hidden><div class="section-row"><h3 id="mJobFormTitle">Nuevo trabajo</h3><button id="mJobClose" type="button">Cerrar</button></div>
-        <form id="mJobForm" class="stack"><label>Buscar cliente<input id="mJobClientSearch" type="search" placeholder="Nombre o teléfono" autocomplete="off"></label><label>Cliente *<select id="mJobClient" required><option value="">Selecciona cliente</option></select></label>
-          <label>Trabajo *<input id="mJobTitle" required maxlength="180" placeholder="Ej. Mantenimiento preventivo"></label>
-          <label>Tipo<select id="mJobType"><option>Servicio</option><option>Mantenimiento</option><option>Instalación</option><option>Diagnóstico</option><option>Reparación</option><option>Otro</option></select></label>
-          <div class="jobs-two"><label>Fecha *<input id="mJobDate" type="date" required></label><label>Hora<input id="mJobTime" type="time"></label></div>
-          <label>Dirección del trabajo<input id="mJobAddress" maxlength="500" placeholder="Dirección del cliente"></label>
-          <label>Estimado ($)<input id="mJobAmount" type="number" min="0" max="1000000" step="0.01" inputmode="decimal"></label>
-          <label>Instrucciones / solicitud<textarea id="mJobNotes" rows="4" maxlength="6000"></textarea></label>
-          <p id="mJobSource" class="muted"></p><button type="submit" class="primary" id="mJobSave">Guardar trabajo</button>
+    <section id="mQuotes" class="mobile-view">
+      <div class="jobs-hero"><div><h2>Cotizaciones</h2><p>Presupuesta y envía desde el lugar del trabajo.</p></div><button id="mQuoteNew" type="button" class="primary">+ Nueva</button></div>
+      <div id="mQuoteStats" class="jobs-stats" aria-label="Resumen de cotizaciones"></div>
+      <div id="mQuoteSharePanel" class="mobile-card jobs-panel" hidden><div class="section-row"><h3>Enviar cotización</h3><button id="mQuoteShareClose" type="button">Cerrar</button></div><p id="mQuoteShareTitle"></p><input id="mQuoteShareLink" readonly aria-label="Enlace de cotización"><div id="mQuoteShareActions" class="actions"></div><small>El cliente puede revisar y responder en su portal. El envío lo confirmas tú.</small></div>
+      <div id="mQuoteFormPanel" class="mobile-card jobs-panel" hidden><div class="section-row"><h3 id="mQuoteFormTitle">Nueva cotización</h3><button id="mQuoteClose" type="button">Cerrar</button></div>
+        <form id="mQuoteForm" class="stack"><label>Buscar cliente<input id="mQuoteClientSearch" type="search" placeholder="Nombre o teléfono" autocomplete="off"></label><label>Cliente *<select id="mQuoteClient" required><option value="">Selecciona cliente</option></select></label>
+          <label>Asunto *<input id="mQuoteTitle" required maxlength="180" placeholder="Ej. Instalación mini split 24,000 BTU"></label>
+          <label>Tipo<select id="mQuoteType"><option>Servicio</option><option>Instalación</option><option>Mantenimiento</option><option>Diagnóstico</option><option>Reparación</option><option>Otro</option></select></label>
+          <div class="jobs-two"><label>Fecha *<input id="mQuoteDate" type="date" required></label><label>Válida hasta *<input id="mQuoteValid" type="date" required></label></div>
+          <div class="section-row"><h3>Partidas</h3><button id="mQuoteAddLine" type="button">+ Partida</button></div><div id="mQuoteLines" class="quote-lines"></div>
+          <label>IVU %<input id="mQuoteTax" type="number" min="0" max="100" step="0.01" inputmode="decimal" required></label><div id="mQuoteTotals" class="quote-totals" aria-live="polite"></div>
+          <label>Notas<textarea id="mQuoteNotes" rows="3" maxlength="5000"></textarea></label><label>Condiciones<textarea id="mQuoteTerms" rows="3" maxlength="5000"></textarea></label>
+          <button type="submit" class="primary" id="mQuoteSave">Guardar cotización</button>
         </form>
       </div>
-      <div id="mJobCompletion" class="mobile-card jobs-panel" hidden><div class="section-row"><h3>Cierre del trabajo</h3><button id="mJobCloseCompletion" type="button">Cerrar</button></div>
-        <form id="mJobCompletionForm" class="stack"><p id="mJobCompletionTitle"></p><label>Fecha de culminación *<input id="mJobCompletedDate" type="date" required></label><label>Trabajo realizado / hallazgos *<textarea id="mJobReport" required rows="4" maxlength="12000"></textarea></label><label>Materiales utilizados<textarea id="mJobMaterials" rows="2" maxlength="4000"></textarea></label><label>Recibido por<input id="mJobReceivedBy" maxlength="180"></label><label>Fotos (hasta 3)<input id="mJobPhotos" type="file" accept="image/*" multiple></label><p class="muted">Las fotos se comprimen y quedan asociadas a la orden.</p><button id="mJobCompleteSave" type="submit" class="primary">Completar trabajo</button></form>
-      </div>
-      <div class="mobile-card jobs-panel"><input id="mServiceSearch" class="search" type="search" placeholder="Buscar cliente o trabajo" aria-label="Buscar trabajos"><div class="jobs-filters" role="group" aria-label="Estado del trabajo"><button data-job-filter="all" type="button" class="active">Abiertos</button><button data-job-filter="today" type="button">Hoy</button><button data-job-filter="upcoming" type="button">Próximos</button><button data-job-filter="active" type="button">En progreso</button><button data-job-filter="overdue" type="button">Atrasados</button><button data-job-filter="done" type="button">Historial</button><button data-job-filter="invoices" type="button">Facturas sin orden</button></div><div id="mServiceList" class="mobile-list"></div></div>
+      <div class="mobile-card jobs-panel"><input id="mQuoteSearch" class="search" type="search" placeholder="Buscar cliente, número o servicio" aria-label="Buscar cotizaciones"><div id="mQuoteFilters" class="jobs-filters" role="group" aria-label="Estado de cotización"></div><div id="mQuoteList" class="mobile-list"></div></div>
     </section>
     <section id="mMore" class="mobile-view"><div class="field-heading"><span>ESPACIO DE TRABAJO</span><h2>Más posibilidades.</h2><p>Herramientas para resolver desde donde estés.</p></div><div class="tool-grid">
-<button data-tab="mAgenda" data-icon="calendar" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v16H4z M8 2v6 M16 2v6 M4 10h16"/></svg><b>Agenda de trabajo</b><small>Hoy, próximos y pendientes</small></button>
 <button data-tab="mLabor" type="button"><b>Ganancias de labor</b><small>Mano de obra facturada</small></button>
 <button data-tab="mReceivable" data-icon="wallet" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h17v16H3z M3 5V3h14 M16 11h6v5h-6z"/></svg><b>Cuentas por cobrar</b><small>Balances y documentos</small></button>
 <button data-tab="mFollowups" data-icon="clock" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"/></svg><b>Seguimientos</b><small>Recordatorios y clientes</small></button>
 <button data-tab="mHistory" data-icon="history" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6 M3 10a9 9 0 1 1 1 8 M12 7v5l4 2"/></svg><b>Historial</b><small>Consulta tu operación</small></button>
 <button data-tab="mCalculator" data-icon="calculator" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 2h14v20H5z M8 5h8v4H8z M8 13h1 M15 13h1 M8 17h1 M15 17h1"/></svg><b>Calculadora de precio</b><small>Descuento, IVU y total</small></button>
 <button data-tab="mSync" data-icon="sync" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 0 1 16-5l2 3 M21 2v6h-6 M21 14a9 9 0 0 1-16 5l-2-3 M3 22v-6h6"/></svg><b>Aplicación</b><small>Actualización y conexión</small></button></div></section>
-    <section id="mAgenda" class="mobile-view"><div class="field-heading"><span>PLANIFICA TU DÍA</span><h2>Agenda de trabajo</h2><p>Consulta servicios abiertos por fecha.</p></div><div class="segmented" role="group" aria-label="Periodo de agenda"><button data-agenda-filter="today" type="button">Hoy</button><button data-agenda-filter="next" type="button" class="active">Próximos 7 días</button><button data-agenda-filter="overdue" type="button">Atrasados</button></div><div id="mAgendaList" class="mobile-list"></div></section>
     <dialog id="mPaymentDialog" aria-labelledby="mPaymentTitle">
       <form id="mPaymentForm" class="mobile-form">
         <h2 id="mPaymentTitle">Registrar cobro</h2>
@@ -388,7 +383,7 @@
 
     <nav class="mobile-tabs" aria-label="Navegación móvil">
       <button class="active" data-tab="mDashboard" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3l9 7v10H3z M9 20v-7h6v7"/></svg>Inicio</button>
-      <button data-tab="mServices" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v14H3z M8 7V3h8v4 M3 12h18 M10 12v3h4v-3"/></svg>Trabajos</button>
+      <button data-tab="mQuotes" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v14H3z M8 7V3h8v4 M3 12h18 M10 12v3h4v-3"/></svg>Cotizar</button>
       <button data-tab="mInvoices" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2z M8 7h8 M8 11h8 M8 15h5"/></svg>Facturas</button><button data-tab="mInvoice" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16 M4 12h16"/></svg>Nueva</button>
       <button data-tab="mClients" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M18 8a3 3 0 0 1 0 6 M22 21v-2a4 4 0 0 0-3-4"/></svg>Clientes</button>
       <button data-tab="mMore" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Más</button>
@@ -396,7 +391,7 @@
   </main>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script type="module" src="mobile.js?v=166-jobs"></script>
+  <script type="module" src="mobile.js?v=167-quotes"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?v=166').catch(()=>{}));

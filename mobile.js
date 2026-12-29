@@ -1,4 +1,5 @@
-import { localDay,jobInvoice,jobStage,jobRows,assertJobAction,invoiceKind,laborKind,jobPayload,parseCalendarICS,calendarJobId,calendarLink,photoEvidence } from './mobile-jobs.js?v=1';
+import { localDay,addDays,assertJobAction,invoiceKind,laborKind } from './mobile-jobs.js?v=1';
+import { quoteStatus,quoteTotals,quoteEditable,quoteRevision,buildQuote,quoteNumber,quoteLinkedInvoice,quoteCanInvoice,quoteInvoicePayload } from './mobile-quotes.js?v=1';
 import {showPaymentReference,readPaymentReference} from './payment-reference.js?v=1';
 import { setupMobileStripe } from './mobile-stripe.js?v=3';
 import { rewardsState, rewardsAsk, rewardsDashboard, rewardsHistoryText } from './oasis-rewards.js?v=2';
@@ -18,7 +19,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from
 import { getFirestore, collection, doc, getDoc, getDocsFromServer, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, runTransaction, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v166-jobs';
+const APP_VERSION = 'v167-quotes';
 let invoiceJobId='';
 let importedRequest = null;
 let deferredInstallPrompt = null;
@@ -129,15 +130,15 @@ let documentOrigin=null;
 function switchTab(id){
   if (!document.getElementById(id)?.classList.contains('mobile-view')) return;
   viewMemory.save();
-  const titles = {mDashboard:'Tu operación en la calle',mServices:'Centro de trabajos',mInvoice:'Nueva factura',mInvoices:'Facturas',mClients:'Clientes',mFollowups:'Seguimientos',mHistory:'Historial',mSync:'Aplicación y sincronización',mMore:'Más herramientas',mAgenda:'Agenda de trabajo',mReceivable:'Cuentas por cobrar',mCalculator:'Calculadora de precio',mLabor:'Ganancias de labor'};
+  const titles = {mDashboard:'Tu operación en la calle',mQuotes:'Cotizaciones',mInvoice:'Nueva factura',mInvoices:'Facturas',mClients:'Clientes',mFollowups:'Seguimientos',mHistory:'Historial',mSync:'Aplicación y sincronización',mMore:'Más herramientas',mReceivable:'Cuentas por cobrar',mCalculator:'Calculadora de precio',mLabor:'Ganancias de labor'};
   document.querySelector('.mobile-top p').textContent = titles[id] || 'Nexus Mobile';
   document.querySelectorAll('.mobile-tabs button').forEach(b => {
-    const selected = b.dataset.tab === id || (b.dataset.tab === 'mMore' && ['mFollowups','mHistory','mSync','mAgenda','mReceivable','mCalculator','mLabor'].includes(id));
+    const selected = b.dataset.tab === id || (b.dataset.tab === 'mMore' && ['mFollowups','mHistory','mSync','mReceivable','mCalculator','mLabor'].includes(id));
     b.setAttribute('aria-current', selected ? 'page' : 'false');
   });
   document.querySelectorAll('.mobile-view').forEach(v => v.classList.toggle('active', v.id === id));
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
-  if(id==='mServices')renderServices();
+  if(id==='mQuotes')renderQuotes();
   if(id==='mLabor')renderInvoiceLabor($('mLabor'),state.invoices,laborToday(),money,esc,invoiceStatus,openInvoiceDoc);
   viewMemory.recall();
 }
@@ -338,7 +339,7 @@ onAuthStateChanged(auth, async user => {
   COLS.forEach(c=>state[c]=[]);
   mobileStripe.reset();
   clearMobileRequest();
-  hideJobForm();$('mJobCompletion').hidden=true;jobCloseId='';calendarEvents=[];$('mJobCalendarList').innerHTML='';jobsFilter='all';
+  resetQuoteView();
   $('mClientForm').reset();
   mobileInventory=[];
   mobileInventoryMessage='Cargando existencias…';
@@ -382,7 +383,7 @@ async function loadProfile(){
   if($('mCalcTax')){$('mCalcTax').value=String(state.profile.tax??11.5);calculateMobilePrice();}
 }
 function renderAll(){return viewMemory.preserve(()=>renderAllContent());}
-function renderAllContent(){ renderServices(); renderSelects(); renderDashboard(); renderInvoices(); renderFollowups(); renderClients(); renderHistory(); renderSyncDetails(); renderSummary(); renderMobilePaymentCorrection(); renderMobileTools(); if($('mLabor').classList.contains('active'))renderInvoiceLabor($('mLabor'),state.invoices,laborToday(),money,esc,invoiceStatus,openInvoiceDoc); }
+function renderAllContent(){ renderQuotes(); renderSelects(); renderDashboard(); renderInvoices(); renderFollowups(); renderClients(); renderHistory(); renderSyncDetails(); renderSummary(); renderMobilePaymentCorrection(); renderMobileTools(); if($('mLabor').classList.contains('active'))renderInvoiceLabor($('mLabor'),state.invoices,laborToday(),money,esc,invoiceStatus,openInvoiceDoc); }
 function renderSelects(){
   const opts = state.clients.map(c => `<option value="${esc(c.id)}">${esc(c.name || 'Cliente')}</option>`).join('');
   const editingInvoice=state.invoices.find(inv=>inv.id===editingInvoiceId);
@@ -726,7 +727,7 @@ Gracias por considerar a Oasis Air Cleaner Services LLC.`;
   if(followupMaintenanceOffer(f,business,today))return maintenanceRecoveryOffer(name,business.confirmafyCalendarUrl);
   return maintenanceReminder(name,business.confirmafyCalendarUrl,overdue);
 }
-function followCard(f){ const c = clientBy(f.clientId); const phone = phoneLink(c); const text=mobileFollowupMessage(f,c); return `<div class="row-card"><div class="top"><div><h4>${esc(f.title || f.type || 'Seguimiento')}</h4><p>${esc(f.clientName || c.name || 'Cliente')} · ${esc(f.dueDate || 'Sin fecha')}</p></div>${statusBadge(followStatus(f))}</div><p>${esc(f.type || '')} · cada ${esc(f.intervalMonths || 6)} meses</p><div class="actions">${phone ? `<a href="${phone}?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<button data-job-followup="${esc(f.id)}" type="button">Programar trabajo</button><button data-complete-follow="${esc(f.id)}" type="button">Completar</button><button class="danger" data-delete-follow="${esc(f.id)}" type="button">Borrar</button></div></div>`; }
+function followCard(f){ const c = clientBy(f.clientId); const phone = phoneLink(c); const text=mobileFollowupMessage(f,c); return `<div class="row-card"><div class="top"><div><h4>${esc(f.title || f.type || 'Seguimiento')}</h4><p>${esc(f.clientName || c.name || 'Cliente')} · ${esc(f.dueDate || 'Sin fecha')}</p></div>${statusBadge(followStatus(f))}</div><p>${esc(f.type || '')} · cada ${esc(f.intervalMonths || 6)} meses</p><div class="actions">${phone ? `<a href="${phone}?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<button data-complete-follow="${esc(f.id)}" type="button">Completar</button><button class="danger" data-delete-follow="${esc(f.id)}" type="button">Borrar</button></div></div>`; }
 
 function renderFollowups(){
   let rows = followupRows();
@@ -745,18 +746,19 @@ function renderClients(){
   const q = String($('mClientSearch')?.value || '').toLowerCase();
   const rows = state.clients.filter(c => [c.name,c.phone,c.email,c.address].join(' ').toLowerCase().includes(q)).sort((a,b)=>String(a.name||'').trim().localeCompare(String(b.name||'').trim(),'es',{sensitivity:'base'}));
   $('mClientCount').textContent = `${state.clients.length} clientes`;
-  $('mClientList').innerHTML = rows.length ? rows.map(c => { const invs = state.invoices.filter(i => i.clientId === c.id), fol = state.followups.filter(f => f.clientId === c.id); return `<div class="row-card"><div class="top"><div><h4>${esc(c.name || 'Cliente')}</h4><p>${esc(c.phone || '')} ${c.email ? '· ' + esc(c.email) : ''}</p></div><span class="badge">${invs.length} fac.</span></div><p>${esc(c.address || c.city || '')}</p>${c.oasisRewards ? rewardsMobileBadge(c) : ''}${c.oasisServiceRequest ? `<details><summary>Ver solicitud de Oasis</summary><p>${esc(c.notes||serviceRequestNotes(c.oasisServiceRequest)).replace(/\n/g,'<br>')}</p></details>` : ''}<div class="actions"><button data-new-invoice-client="${esc(c.id)}" type="button">Facturar</button><button data-job-client="${esc(c.id)}" type="button">Programar trabajo</button><button data-client-history="${esc(c.id)}" type="button">Historial</button>${phoneLink(c) ? `<a href="${phoneLink(c)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<span class="badge">${fol.length} seg.</span></div></div>`; }).join('') : '<div class="empty">Sin clientes.</div>';
+  $('mClientList').innerHTML = rows.length ? rows.map(c => { const invs = state.invoices.filter(i => i.clientId === c.id), fol = state.followups.filter(f => f.clientId === c.id); return `<div class="row-card"><div class="top"><div><h4>${esc(c.name || 'Cliente')}</h4><p>${esc(c.phone || '')} ${c.email ? '· ' + esc(c.email) : ''}</p></div><span class="badge">${invs.length} fac.</span></div><p>${esc(c.address || c.city || '')}</p>${c.oasisRewards ? rewardsMobileBadge(c) : ''}${c.oasisServiceRequest ? `<details><summary>Ver solicitud de Oasis</summary><p>${esc(c.notes||serviceRequestNotes(c.oasisServiceRequest)).replace(/\n/g,'<br>')}</p></details>` : ''}<div class="actions"><button data-new-invoice-client="${esc(c.id)}" type="button">Facturar</button><button data-quote-client="${esc(c.id)}" type="button">Cotizar</button><button data-client-history="${esc(c.id)}" type="button">Historial</button>${phoneLink(c) ? `<a href="${phoneLink(c)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<span class="badge">${fol.length} seg.</span></div></div>`; }).join('') : '<div class="empty">Sin clientes.</div>';
 }
 function renderHistory(){
   const q = String($('mHistorySearch')?.value || '').toLowerCase();
   const items = [];
   const rewardInvoices=new Set(state.clients.flatMap(c=>(rewardsState(c,state.invoices,state.payments,rewardsToday())?.history||[]).flatMap(v=>v.invoices.map(i=>i.id))));
   state.invoices.forEach(i => items.push({ invoiceId:i.id,date:i.date, type:'Factura', title:i.number, client:i.clientName, detail:`${i.serviceTitle || i.invoiceType || 'Servicio'} · ${money(i.total)} · ${invoiceStatus(i)}${rewardInvoices.has(i.id)?' · Visita Oasis Rewards reconocida':''}` }));
+  state.quotes.forEach(q=>items.push({quoteId:q.id,date:q.date,type:'Cotización',title:q.number||q.title,client:q.clientName,detail:(quoteLinkedInvoice(q,state.invoices)?'Convertida':quoteStatus(q,localDay()))+' · '+money(quoteTotals(q).total)}));
   state.payments.forEach(p => {const invoice=state.invoices.find(i=>i.id===p.invoiceId);items.push({ date:p.date, type:'Cobro', title:p.invoiceNumber, client:invoice?.clientName||clientBy(invoice?.clientId).name||'', detail:[p.method||'Pago',p.reference,money(p.amount)].filter(Boolean).join(' · ') });});
   state.followups.forEach(f => items.push({ date:f.dueDate, type:'Seguimiento', title:f.title || f.type, client:f.clientName, detail:`${followStatus(f)} · ${f.type || ''}` }));
-  state.services.forEach(s => items.push({ date:s.date, type:'Servicio', title:s.title || s.serviceType || 'Servicio', client:s.clientName, detail:`${s.status || ''} · ${money(s.amount)}` }));
+  state.services.forEach(s => items.push({ date:s.date, type:'Servicio', title:s.title || s.serviceType || 'Servicio', client:s.clientName, detail:`${s.status || ''} · ${money(s.amount)}`,service:s }));
   const rows = items.filter(x => [x.title,x.client,x.detail,x.type].join(' ').toLowerCase().includes(q)).sort((a,b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0,80);
-  $('mHistoryList').innerHTML = rows.length ? rows.map(x => `<div class="timeline-item"><div><h4>${esc(x.date || '—')} · ${esc(x.type)}</h4><p><b>${esc(x.client || '')}</b> ${esc(x.title || '')}</p><p>${esc(x.detail || '')}</p>${x.invoiceId?`<div class="actions"><button type="button" data-edit-invoice="${esc(x.invoiceId)}">Editar factura</button></div>`:''}</div></div>`).join('') : '<div class="empty">Sin historial.</div>';
+  $('mHistoryList').innerHTML = rows.length ? rows.map(x => `<div class="timeline-item"><div><h4>${esc(x.date || '—')} · ${esc(x.type)}</h4><p><b>${esc(x.client || '')}</b> ${esc(x.title || '')}</p><p>${esc(x.detail || '')}</p>${x.invoiceId?`<div class="actions"><button type="button" data-edit-invoice="${esc(x.invoiceId)}">Editar factura</button></div>`:''}${x.quoteId?`<div class="actions"><button type="button" data-view-quote="${esc(x.quoteId)}">Ver cotización</button></div>`:''}${x.service?.completion?.report?`<details><summary>Informe histórico</summary><p>${esc(x.service.completion.report)}</p><div class="jobs-photos">${(x.service.completion.photos||[]).filter(p=>typeof p==='string'&&p.startsWith('data:image/jpeg;base64,')&&p.length<=140000).map(p=>`<img src="${esc(p)}" alt="Evidencia histórica" loading="lazy">`).join('')}</div></details>`:''}</div></div>`).join('') : '<div class="empty">Sin historial.</div>';
 }
 function renderSyncDetails(){
   const installBox = $('mInstallBox');
@@ -1280,7 +1282,7 @@ async function syncMobilePortal(clientId){
   const c=clientBy(clientId);if(!c.id)throw new Error('La factura necesita un cliente vinculado.');
   const owner=uid(),token=c.portalToken||crypto.randomUUID(),p=state.profile||{};
   const calendarUrl=p.calendarProvider==='google'?(p.googleCalendarUrl||p.confirmafyCalendarUrl):(p.confirmafyCalendarUrl||p.googleCalendarUrl);
-  const payload=buildClientPortalPayload({state,client:c,ownerId:owner,token,business:{name:p.businessName||'Nexus Business',phone:p.phone||'',whatsapp:p.whatsapp||'',email:p.email||'',address:p.address||'',logo:p.logoDashboard||p.logoPdf||'',calendarUrl:calendarUrl||'https://confirmafy.com/oasis-services-pr'},serialize:{invoice:i=>({...mobilePortalInvoice(i)})}});
+  const payload=buildClientPortalPayload({state,client:c,ownerId:owner,token,business:{name:p.businessName||'Nexus Business',phone:p.phone||'',whatsapp:p.whatsapp||'',email:p.email||'',address:p.address||'',logo:p.logoDashboard||p.logoPdf||'',calendarUrl:calendarUrl||'https://confirmafy.com/oasis-services-pr'},serialize:{invoice:i=>({...mobilePortalInvoice(i)}),quote:q=>({id:q.id,number:q.number||'',date:q.date||'',validUntil:q.validUntil||'',title:q.title||q.serviceType||'',status:quoteStatus(q,localDay()),total:quoteTotals(q).total,items:(q.items||[]).map(i=>({description:i.description||i.desc||'',qty:Number(i.qty??1),price:Number(i.price||0)})),notes:q.notes||'',terms:q.terms||'',clientDecision:q.clientDecision||null,revision:q.updatedAt||null})}});
   await setDoc(doc(db,'clientPortals',token),payload,{mergeFields:Object.keys(payload)});
   if(c.portalToken!==token||!c.portalEnabled){
     await updateDoc(doc(db,'users',owner,'clients',c.id),{portalToken:token,portalEnabled:true});
@@ -1459,7 +1461,7 @@ function openInvoiceDoc(id, supplied=null){
   const inv = supplied || state.invoices.find(i => i.id === id);
   if(!inv) return;
   if($('mDocModal').classList.contains('hidden'))documentOrigin=viewMemory.capture();
-  currentDocId = inv.id || id || null;
+  currentQuoteDocId=null;currentDocId = inv.id || id || null;
   $('mDocPreview').innerHTML = buildDesktopInvoiceDocument(inv);
   $('mDocModal').classList.remove('hidden');
 }
@@ -1475,8 +1477,9 @@ function printCurrentDoc(){
   },{once:true});
   window.print();
 }
-function closeDoc(){ $('mDocModal').classList.add('hidden');if(documentOrigin)viewMemory.restore(documentOrigin);documentOrigin=null; }
+function closeDoc(){ currentQuoteDocId=null;$('mDocModal').classList.add('hidden');if(documentOrigin)viewMemory.restore(documentOrigin);documentOrigin=null; }
 async function shareCurrentDoc(){
+  if(currentQuoteDocId){const id=currentQuoteDocId;closeDoc();switchTab('mQuotes');return prepareQuoteLink(id);}
   if(currentDocId) return shareInvoice(currentDocId);
   const preview = buildInvoicePreviewObject('Vista previa');
   const filename = 'Factura-Vista-Previa.pdf';
@@ -1497,122 +1500,138 @@ async function shareCurrentDoc(){
   }
 }
 
-// The mobile work centre uses existing /users/{uid}/services and the shared invoice ledger.
-function renderServices(){
-  const day=localDay(),invoices=state.invoices,clients=state.clients;
-  if(!['services','clients','invoices'].every(c=>mobilePortalLoaded.has(c))){$('mJobStats').innerHTML='';$('mServiceList').innerHTML='<div class="empty">Cargando trabajos y facturas…</div>';return;}
-  const q=$('mServiceSearch').value;
-  const counts=[['today','Hoy'],['upcoming','Próximos'],['active','En progreso'],['done','Historial']];
-  $('mJobStats').innerHTML=counts.map(([key,label])=>`<button type="button" data-job-filter="${key}" class="${jobsFilter===key?'active':''}"><b>${jobRows(state.services,invoices,key,day).length}</b><small>${label}</small></button>`).join('');
-  document.querySelectorAll('[data-job-filter]').forEach(b=>{b.classList.toggle('active',b.dataset.jobFilter===jobsFilter);b.setAttribute('aria-pressed',String(b.dataset.jobFilter===jobsFilter));});
-  const safeLink=url=>{try{const u=new URL(url);return u.protocol==='https:'?u.href:'';}catch{return '';}};
-  const calendar=safeLink(state.profile?.googleCalendarUrl)||'https://calendar.google.com/calendar/u/0/r';
-  const booking=safeLink(state.profile?.confirmafyCalendarUrl);
-  $('mJobLinks').innerHTML=`<a href="${esc(calendar)}" target="_blank" rel="noopener">Google Calendar</a>${booking?`<a href="${esc(booking)}" target="_blank" rel="noopener">Confirmafy</a>`:''}`;
-  if(!$('mJobFormPanel').hidden)renderJobClientOptions();
-  if(jobsFilter==='invoices'){
-    const associated=new Set(state.services.map(s=>s.invoiceId).filter(Boolean));
-    const rows=sorted(invoices).filter(i=>!i.serviceId&&!associated.has(i.id)&&!['Cancelada','Borrador'].includes(invoiceStatus(i))&&normalizeClientSearch([i.clientName,i.number,i.serviceTitle,i.invoiceType].join(' ')).includes(normalizeClientSearch(q))).slice(0,80);
-    $('mServiceList').innerHTML=rows.length?rows.map(i=>`<article class="row-card jobs-card"><div class="top"><div><h4>${esc(i.clientName||clientBy(i.clientId).name||'Cliente')}</h4><p>${esc(i.number)} · ${esc(i.date)}</p></div>${statusBadge(invoiceStatus(i))}</div><p>${esc(i.serviceTitle||i.invoiceType||'Servicio')} · ${money(i.total)}</p><small>Factura histórica sin orden de trabajo</small><div class="actions"><button data-view-invoice="${esc(i.id)}" type="button">Ver factura</button></div></article>`).join(''):'<div class="empty">No hay facturas sin orden para esta búsqueda.</div>';return;
-  }
-  const rows=jobRows(state.services,invoices,jobsFilter,day,q,clients);
-  $('mServiceList').innerHTML=rows.length?rows.slice(0,100).map(s=>{
-    const c=clientBy(s.clientId),inv=jobInvoice(s,invoices),stage=jobStage(s,invoices),address=s.workAddress||c.address||c.city||'',phone=String(c.phone||'').replace(/[^+0-9]/g,'');
-    const rewards=rewardsState(c,invoices,state.payments,day);
-    const report=s.completion?.report, photos=(s.completion?.photos||[]).filter(v=>typeof v==='string'&&v.startsWith('data:image/jpeg;base64,')&&v.length<=140000);
-    const status=stage==='billed'?'Facturado':stage==='done'?'Completado':stage==='cancelled'?'Cancelado':stage==='active'?'En proceso':s.date<day?'Atrasado':'Pendiente';
-    return `<article class="row-card jobs-card"><div class="top"><div><h4>${esc(s.title||s.serviceType||'Trabajo')}</h4><p>${esc(s.clientName||c.name||'Cliente')}</p></div>${statusBadge(status)}</div><p>${esc(s.date||'Sin fecha')} ${esc(s.scheduledTime||s.time||'')} · ${money(s.amount)}</p><p>${esc(address)}</p>${s.instructions?`<p class="job-report">${esc(s.instructions)}</p>`:''}${rewards?`<small>Oasis Rewards · ${esc(rewards.level)} · ${rewards.visits} visitas · ${rewards.review?'Revisión requerida':'Próxima tarifa '+money(rewards.low)+' / '+money(rewards.high)}</small>`:''}
-      ${report?`<details><summary>Informe de cierre</summary><p class="job-report">${esc(report)}</p><small>${esc(s.completion.date||'')} · ${esc(s.completion.receivedBy||'')}</small>${photos.length?`<div class="jobs-photos">${photos.map(p=>`<img src="${esc(p)}" alt="Evidencia del trabajo" loading="lazy">`).join('')}</div>`:''}</details>`:''}
-      ${inv?`<p><b>${esc(inv.number||'Factura')}</b> · ${esc(invoiceStatus(inv))} · Balance ${money(invoiceBalance(inv))}</p>`:''}
-      <div class="actions">${stage==='open'?`<button data-job-action="start" data-job-id="${esc(s.id)}" type="button" class="primary">Iniciar</button>`:''}${['open','active'].includes(stage)?`<button data-job-action="complete" data-job-id="${esc(s.id)}" type="button">Completar</button><button data-job-action="edit" data-job-id="${esc(s.id)}" type="button">Editar</button><button data-job-action="cancel" data-job-id="${esc(s.id)}" type="button">Cancelar</button>`:''}
-      ${stage==='done'?`<button data-job-action="invoice" data-job-id="${esc(s.id)}" type="button" class="primary">Facturar trabajo</button>`:''}${inv?`<button data-view-invoice="${esc(inv.id)}" type="button">Ver factura</button>${invoiceBalance(inv)>0&&!['Cancelada','Borrador'].includes(invoiceStatus(inv))?`<button data-mark-paid="${esc(inv.id)}" type="button">Cobrar</button>`:''}`:''}
-      ${['open','active'].includes(stage)?`${phone?`<a href="tel:${esc(phone)}">Llamar</a>`:''}${phoneLink(c)?`<a href="${esc(phoneLink(c))}" target="_blank" rel="noopener">WhatsApp</a>`:''}${address?`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}" target="_blank" rel="noopener">Ruta</a>`:''}${s.date?`<a href="${esc(calendarLink(s))}" target="_blank" rel="noopener">Añadir a Google Calendar</a>`:''}`:''}</div></article>`;
-  }).join(''):'<div class="empty">No hay trabajos en esta vista. Usa + Trabajo para programar un servicio.</div>';
+let quoteFilter='all',quoteEditId='',quoteNewId='',quoteEditRevision='',quoteBusy=false,currentQuoteDocId=null;
+const quoteFilters=[['all','Todas'],['open','Abiertas'],['Aprobada','Aprobadas'],['Convertida','Convertidas'],['Vencida','Vencidas'],['Rechazada','Rechazadas']];
+const quoteRowItems=q=>q.items?.length?q.items:[{description:q.title||'Servicio',qty:1,price:quoteTotals(q).subtotal}];
+function resetQuoteView(){
+  quoteFilter='all';quoteEditId='';quoteNewId='';quoteEditRevision='';currentQuoteDocId=null;
+  $('mQuoteFormPanel').hidden=true;$('mQuoteSharePanel').hidden=true;$('mQuoteForm').reset();$('mQuoteSearch').value='';$('mQuoteShareLink').value='';$('mQuoteShareActions').innerHTML='';
 }
-let jobsFilter='all',jobEditId='',jobNewRef='',jobCalendarEvent=null,jobFollowup=null,jobCloseId='',calendarEvents=[];
-function renderJobClientOptions(selected=$('mJobClient').value){
-  const search=$('mJobClientSearch').value;
-  const rows=search?searchClients(state.clients,search,50):[...state.clients].sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'es')).slice(0,300);
-  const current=clientBy(selected);if(current.id&&!rows.some(c=>c.id===current.id))rows.unshift(current);
-  $('mJobClient').innerHTML='<option value="">Selecciona cliente</option>'+rows.map(c=>`<option value="${esc(c.id)}">${esc(c.name||'Cliente')}${c.phone?' · '+esc(c.phone):''}</option>`).join('');
-  $('mJobClient').value=selected||'';
+function quoteClientOptions(selected=$('mQuoteClient').value){
+  const search=$('mQuoteClientSearch').value;
+  const rows=search?searchClients(state.clients,search,60):[...state.clients].sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'es'));
+  if(selected&&!rows.some(c=>c.id===selected)&&clientBy(selected).id)rows.unshift(clientBy(selected));
+  $('mQuoteClient').innerHTML='<option value="">Selecciona cliente</option>'+rows.map(c=>`<option value="${esc(c.id)}">${esc(c.name||'Cliente')}${c.phone?' · '+esc(c.phone):''}</option>`).join('');
+  $('mQuoteClient').value=selected;
 }
-function hideJobForm(){ $('mJobFormPanel').hidden=true;jobEditId='';jobNewRef='';jobCalendarEvent=null;jobFollowup=null; }
-function openJobForm({clientId='',job=null,request=null,event=null,followup=null}={}){
-  switchTab('mServices');$('mJobCompletion').hidden=true;jobCloseId='';
-  $('mJobForm').reset();jobEditId=job?.id||'';jobNewRef=jobEditId?'':doc(colRef('services')).id;jobCalendarEvent=event;jobFollowup=followup;
-  $('mJobFormTitle').textContent=job?'Editar trabajo':'Nuevo trabajo';$('mJobFormPanel').hidden=false;
-  renderJobClientOptions(job?.clientId||clientId);const c=clientBy(job?.clientId||clientId);
-  $('mJobTitle').value=job?.title||event?.title||request?.service||followup?.title||followup?.type||'';
-  const kind=invoiceKind(job?.serviceType||event?.title||request?.service||followup?.type);$('mJobType').value=kind;
-  $('mJobDate').value=job?.date||event?.date||followup?.dueDate||localDay();$('mJobTime').value=job?.scheduledTime||job?.time||event?.time||'';
-  $('mJobAddress').value=job?.workAddress||event?.address||request?.address||c.address||c.city||'';
-  $('mJobAmount').value=job?.amount??'';
-  $('mJobNotes').value=job?.instructions||event?.notes||(request?serviceRequestNotes(request):'');
-  $('mJobSource').textContent=event?'Importación de calendario · revisa y confirma la cita.':request?'Solicitud de Oasis · confirma la fecha y hora de la visita.':followup?'Seguimiento existente · confirma la cita.':'';
-  $('mJobFormPanel').scrollIntoView({block:'start',behavior:'smooth'});
+function renderQuotes(){
+  if(!['quotes','clients','invoices'].every(c=>mobilePortalLoaded.has(c))){$('mQuoteStats').innerHTML='';$('mQuoteList').innerHTML='<div class="empty">Cargando cotizaciones…</div>';return;}
+  const day=localDay(),status=q=>quoteLinkedInvoice(q,state.invoices)?'Convertida':quoteStatus(q,day);
+  const valid=q=>['Borrador','Enviada'].includes(status(q)),matches=(q,k)=>k==='all'||(k==='open'?valid(q):status(q)===k);
+  const all=state.quotes,open=all.filter(valid),approved=all.filter(q=>status(q)==='Aprobada');
+  $('mQuoteStats').innerHTML=`<button type="button" data-quote-filter="open" class="${quoteFilter==='open'?'active':''}"><b>${open.length}</b><small>Abiertas · ${money(open.reduce((s,q)=>s+quoteTotals(q).total,0))}</small></button><button type="button" data-quote-filter="Aprobada" class="${quoteFilter==='Aprobada'?'active':''}"><b>${approved.length}</b><small>Aprobadas · ${money(approved.reduce((s,q)=>s+quoteTotals(q).total,0))}</small></button>`;
+  $('mQuoteFilters').innerHTML=quoteFilters.map(([k,label])=>`<button type="button" data-quote-filter="${k}" class="${quoteFilter===k?'active':''}" aria-pressed="${quoteFilter===k}">${label} (${all.filter(q=>matches(q,k)).length})</button>`).join('');
+  const input=normalizeClientSearch($('mQuoteSearch').value);
+  const rows=sorted(all).filter(q=>matches(q,quoteFilter)&&normalizeClientSearch([q.number,q.title,q.serviceType,q.clientName,clientBy(q.clientId).name,clientBy(q.clientId).phone].join(' ')).includes(input));
+  $('mQuoteList').innerHTML=rows.length?rows.map(q=>{
+    const st=status(q),inv=quoteLinkedInvoice(q,state.invoices),canEdit=quoteEditable(q)&&!inv;
+    return `<article class="row-card jobs-card"><div class="top"><div><h4>${esc(q.clientName||clientBy(q.clientId).name||'Cliente')}</h4><p>${esc(q.number||'Cotización')} · ${esc(q.date||'')}</p></div>${statusBadge(st)}</div><p>${esc(q.title||q.serviceType||'Servicio')}</p><p class="quote-amount"><b>${money(quoteTotals(q).total)}</b><small>Válida hasta ${esc(q.validUntil||'—')}</small></p>${q.clientDecision?`<p><small>Respuesta: ${esc(q.clientDecision.name||'Cliente')} · ${esc(q.clientDecision.status||st)}</small></p>`:''}<div class="actions"><button data-view-quote="${esc(q.id)}" type="button">Ver / PDF</button>${canEdit?`<button data-edit-quote="${esc(q.id)}" type="button">Editar</button>`:''}${['Borrador','Enviada','Aprobada'].includes(st)?`<button data-share-quote="${esc(q.id)}" type="button">Enviar enlace</button>`:''}${st==='Borrador'?`<button data-sent-quote="${esc(q.id)}" type="button">Marcar enviada</button>`:''}${quoteCanInvoice(q,state.invoices)?`<button data-convert-quote-mobile="${esc(q.id)}" type="button" class="primary">Facturar</button>`:''}${inv?`<button data-view-invoice="${esc(inv.id)}" type="button">Ver factura</button>`:''}</div></article>`;
+  }).join(''):'<div class="empty">No hay cotizaciones en esta vista. Puedes crear una desde + Nueva.</div>';
+  if(!$('mQuoteFormPanel').hidden)quoteClientOptions();
 }
-$('mJobNew').addEventListener('click',()=>openJobForm());
-$('mJobClose').addEventListener('click',hideJobForm);
-$('mJobClientSearch').addEventListener('input',()=>renderJobClientOptions());
-$('mJobClient').addEventListener('change',()=>{const c=clientBy($('mJobClient').value);if(!$('mJobAddress').value)$('mJobAddress').value=c.address||c.city||'';});
-$('mServiceSearch').addEventListener('input',renderServices);
-$('mJobForm').addEventListener('submit',async e=>{
-  e.preventDefault();const btn=$('mJobSave');if(btn.disabled)return;btn.disabled=true;
+function readQuoteLines(){return [...$('mQuoteLines').querySelectorAll('[data-quote-line]')].map(row=>({description:row.querySelector('[data-q-description]').value,qty:row.querySelector('[data-q-qty]').value,price:row.querySelector('[data-q-price]').value,laborCategory:row.dataset.category||''}));}
+function writeQuoteLines(lines){
+  $('mQuoteLines').innerHTML=lines.map((l,i)=>`<div class="quote-line" data-quote-line data-category="${esc(l.laborCategory||'')}"><label>Descripción<input data-q-description required maxlength="300" value="${esc(l.description||l.desc||'')}" placeholder="Servicio o material"></label><div class="jobs-two"><label>Cantidad<input data-q-qty type="number" required min="0.001" max="10000" step="0.001" inputmode="decimal" value="${esc(l.qty??1)}"></label><label>Precio unitario ($)<input data-q-price type="number" required min="0" max="1000000" step="0.01" inputmode="decimal" value="${esc(l.price??'')}"></label></div><button type="button" data-remove-quote-line="${i}" class="ghost-btn">Quitar partida</button></div>`).join('');
+  updateQuoteTotals();
+}
+function updateQuoteTotals(){
+  const subtotal=readQuoteLines().reduce((s,l)=>s+Math.round((Number(l.qty)||0)*(Number(l.price)||0)*100),0)/100,rate=Math.min(100,Math.max(0,Number($('mQuoteTax').value)||0)),tax=Math.round(subtotal*rate)/100;
+  $('mQuoteTotals').innerHTML=`<div class="summary-row"><span>Subtotal</span><b>${money(subtotal)}</b></div><div class="summary-row"><span>IVU (${rate}%)</span><b>${money(tax)}</b></div><div class="summary-row total"><span>Total</span><b>${money(subtotal+tax)}</b></div>`;
+}
+function openQuoteForm(q=null,clientId=''){
+  if(quoteBusy)return;
+  if(q&&(!quoteEditable(q)||quoteLinkedInvoice(q,state.invoices)))return showMobileNotice('Esta cotización ya tiene decisión o factura; no se puede editar.','warn');
+  switchTab('mQuotes');$('mQuoteForm').reset();$('mQuoteSharePanel').hidden=true;quoteEditId=q?.id||'';quoteNewId=quoteEditId?'':doc(colRef('quotes')).id;quoteEditRevision=quoteRevision(q);
+  $('mQuoteFormTitle').textContent=q?'Editar cotización':'Nueva cotización';$('mQuoteFormPanel').hidden=false;
+  quoteClientOptions(q?.clientId||clientId);
+  $('mQuoteTitle').value=q?.title||'';const type=q?.serviceType||'Servicio';if(![...$('mQuoteType').options].some(o=>o.value===type))$('mQuoteType').add(new Option(type,type));$('mQuoteType').value=type;
+  $('mQuoteDate').value=q?.date||localDay();$('mQuoteValid').value=q?.validUntil||addDays(localDay(),15);
+  $('mQuoteTax').value=String(q?.taxPercent??state.profile?.tax??0);
+  $('mQuoteNotes').value=q?.notes||'';$('mQuoteTerms').value=q?.terms||'Precios válidos hasta la fecha indicada. Aprobación requerida para iniciar el servicio.';
+  writeQuoteLines(q?quoteRowItems(q):[{description:'',qty:1,price:''}]);
+  $('mQuoteFormPanel').scrollIntoView({block:'start',behavior:'smooth'});
+}
+$('mQuoteNew').addEventListener('click',()=>openQuoteForm());
+$('mQuoteClose').addEventListener('click',()=>{if(!quoteBusy)$('mQuoteFormPanel').hidden=true;});
+$('mQuoteClientSearch').addEventListener('input',()=>quoteClientOptions(''));
+$('mQuoteSearch').addEventListener('input',renderQuotes);
+$('mQuoteAddLine').addEventListener('click',()=>{const lines=readQuoteLines();if(lines.length>=50)return;writeQuoteLines([...lines,{description:'',qty:1,price:''}]);});
+$('mQuoteLines').addEventListener('input',updateQuoteTotals);
+$('mQuoteTax').addEventListener('input',updateQuoteTotals);
+$('mQuoteShareClose').addEventListener('click',()=>{$('mQuoteSharePanel').hidden=true;});
+$('mQuoteForm').addEventListener('submit',async e=>{
+  e.preventDefault();if(quoteBusy)return;quoteBusy=true;$('mQuoteSave').disabled=true;
   try{
-    const editId=jobEditId,event=jobCalendarEvent,followup=jobFollowup,newId=jobNewRef,owner=uid();
-    const c=clientBy($('mJobClient').value),id=editId||(event?await calendarJobId(event):followup?'followup-'+followup.id:newId);
-    const payload=jobPayload({title:$('mJobTitle').value,serviceType:$('mJobType').value,date:$('mJobDate').value,time:$('mJobTime').value,address:$('mJobAddress').value,notes:$('mJobNotes').value,amount:$('mJobAmount').value},c);
-    if(!id||!owner||uid()!==owner)throw Error('Abre nuevamente el formulario.');
-    if(!editId&&state.services.some(s=>s.id!==id&&s.clientId===c.id&&s.date===payload.date&&normalizeClientSearch(s.title)===normalizeClientSearch(payload.title)&&['open','active'].includes(jobStage(s,state.invoices)))&&!confirm('Ya existe un trabajo similar de este cliente en esa fecha. ¿Crear otro diferente?'))return;
-    const ref=docRef('services',id),clientRef=docRef('clients',c.id);
+    const owner=uid(),id=quoteEditId||quoteNewId,original=quoteEditId,revision=quoteEditRevision;
+    const payload=buildQuote({title:$('mQuoteTitle').value,serviceType:$('mQuoteType').value,date:$('mQuoteDate').value,validUntil:$('mQuoteValid').value,taxPercent:$('mQuoteTax').value,notes:$('mQuoteNotes').value,terms:$('mQuoteTerms').value,items:readQuoteLines()},clientBy($('mQuoteClient').value));
+    const ref=docRef('quotes',id);
     await runTransaction(db,async tx=>{
-      const [snap,cs]=await Promise.all([tx.get(ref),tx.get(clientRef)]);
-      if(!cs.exists())throw Error('El cliente ya no existe.');
-      if(editId){if(!snap.exists())throw Error('El trabajo ya no existe.');const fresh={...snap.data(),id};assertJobAction(fresh,'edit',state.invoices);const safePayload={...payload};delete safePayload.priority;if(jobStage(fresh,state.invoices)==='active'&&fresh.clientId!==payload.clientId)throw Error('No puedes cambiar el cliente de un trabajo iniciado.');if(fresh.items?.length&&fresh.amount===payload.amount&&fresh.title===payload.title&&fresh.serviceType===payload.serviceType)delete safePayload.items;else if(fresh.items?.length>1)throw Error('Esta orden tiene varias partidas. Edita su importe en escritorio.');tx.update(ref,{...safePayload,updatedAt:serverTimestamp()});}
-      else {if(snap.exists())throw Error('Esta cita o trabajo ya está registrado. No se creó un duplicado.');tx.set(ref,{...payload,status:'Pendiente',fields:[],sourceType:event?'calendar-ics':followup?'followup':'mobile-jobs',...(followup?{followupId:followup.id}:{}),...(event?{calendarEventId:event.uid}:{}),createdAt:serverTimestamp(),updatedAt:serverTimestamp()});}
+      const snap=await tx.get(ref);
+      if(original){if(!snap.exists()||!quoteEditable(snap.data())||quoteRevision(snap.data())!==revision||quoteLinkedInvoice({id,...snap.data()},state.invoices))throw Error('La cotización cambió. Vuelve a abrirla antes de editar.');if(snap.data().clientId!==payload.clientId&&snap.data().status==='Enviada')throw Error('No cambies el cliente de una cotización ya enviada.');tx.update(ref,{...payload,updatedAt:serverTimestamp()});}
+      else{if(snap.exists())throw Error('Esta cotización ya fue guardada. Consulta el listado.');tx.set(ref,{...payload,number:quoteNumber(payload.date,id),sourceType:'mobile-quote',priority:'Normal',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});}
     });
-    hideJobForm();jobsFilter='all';$('mServiceSearch').value='';renderServices();showMobileNotice('Trabajo guardado y sincronizado.','ok');
-  }catch(err){showMobileNotice(firebaseMessage(err),'danger');}finally{btn.disabled=false;}
+    if(uid()!==owner)return;
+    $('mQuoteFormPanel').hidden=true;quoteFilter='all';$('mQuoteSearch').value='';showMobileNotice('Cotización guardada y sincronizada.','ok');
+  }catch(error){showMobileNotice(firebaseMessage(error),'danger');}finally{quoteBusy=false;$('mQuoteSave').disabled=false;}
 });
-$('mJobICS').addEventListener('change',async e=>{
-  try{const file=e.target.files[0];if(!file)return;if(file.size>1500000)throw Error('Archivo demasiado grande.');
-    calendarEvents=parseCalendarICS(await file.text());
-    $('mJobCalendarList').innerHTML=calendarEvents.length?calendarEvents.slice(0,100).map((event,i)=>`<div class="jobs-calendar-event"><b>${esc(event.title)}</b><p>${esc(event.date)} ${esc(event.time)}</p><button data-job-calendar-index="${i}" type="button">Preparar trabajo</button></div>`).join(''):'<p class="muted">No hay eventos individuales compatibles en este archivo.</p>';
-  }catch(err){showMobileNotice(err.message,'danger');}finally{e.target.value='';}
-});
-function openJobCompletion(job){
-  hideJobForm();jobCloseId=job.id;$('mJobCompletionForm').reset();$('mJobCompletion').hidden=false;
-  $('mJobCompletionTitle').textContent=(job.clientName||'Cliente')+' · '+(job.title||'Trabajo');$('mJobCompletedDate').value=localDay();
-  $('mJobCompletion').scrollIntoView({block:'start',behavior:'smooth'});
+function openQuoteDoc(q){
+  if(!q)return;currentDocId=null;currentQuoteDocId=q.id;documentOrigin=viewMemory.capture();
+  const p=state.profile||{},c=clientBy(q.clientId),t=quoteTotals(q);
+  const rows=quoteRowItems(q).map(i=>`<tr><td>${esc(i.description||i.desc||'Servicio')}</td><td>${esc(i.qty??1)}</td><td>${money(i.price)}</td><td>${money(Number(i.qty??1)*Number(i.price||0)-Number(i.discount||0))}</td></tr>`).join('');
+  $('mDocPreview').innerHTML=`<div class="doc-page invoice-pro"><div class="doc-body"><div class="invoice-top"><div class="invoice-brand">${p.logoPdf||p.logoDashboard?`<img class="invoice-logo" src="${esc(p.logoPdf||p.logoDashboard)}" alt="">`:''}<div><h1>${esc(p.businessName||'Empresa')}</h1><p>${esc(p.phone||'')} · ${esc(p.email||'')}</p></div></div></div><div class="invoice-title-row"><div class="invoice-number"><p><b>No.:</b> ${esc(q.number||'')}</p><p><b>Fecha:</b> ${esc(niceDate(q.date))}</p><p><b>Válida hasta:</b> ${esc(niceDate(q.validUntil)||'—')}</p></div><h2>COTIZACIÓN</h2><div class="status-card"><b>ESTADO</b><span>${esc(quoteStatus(q,localDay()))}</span></div></div><div class="invoice-rule"></div><div class="invoice-client-grid"><div class="invoice-box"><b>CLIENTE</b><p>${esc(q.clientName||c.name||'')}</p></div><div class="invoice-box"><p>${esc(c.address||'')}</p><p>${esc(c.phone||'')}</p></div></div><h3>${esc(q.title||'Servicio')}</h3><table class="doc-table invoice-items"><tr><th>Descripción</th><th>Cant.</th><th>Precio</th><th>Total</th></tr>${rows}</table><div class="invoice-lower"><div><div class="invoice-box note-box"><b>NOTAS</b><p>${esc(q.notes||'')}</p></div><div class="invoice-box note-box"><b>CONDICIONES</b><p>${esc(q.terms||'')}</p></div></div><div class="invoice-totals"><div><b>SUBTOTAL</b><span>${money(t.subtotal)}</span></div><div><b>IVU (${t.taxPercent}%)</b><span>${money(t.ivu)}</span></div><div class="total-row"><b>TOTAL</b><span>${money(t.total)}</span></div></div></div></div><div class="invoice-footer">Cotización · No constituye una factura ni un cobro.</div></div>`;
+  $('mDocModal').classList.remove('hidden');
 }
-$('mJobCloseCompletion').addEventListener('click',()=>{$('mJobCompletion').hidden=true;jobCloseId='';});
-$('mJobCompletionForm').addEventListener('submit',async e=>{
-  e.preventDefault();const button=$('mJobCompleteSave');if(button.disabled)return;button.disabled=true;
+async function prepareQuoteLink(id,button){
+  if(quoteBusy)return;quoteBusy=true;if(button)button.disabled=true;
   try{
-    const id=jobCloseId,report=$('mJobReport').value.trim(),date=$('mJobCompletedDate').value,owner=uid(),materials=$('mJobMaterials').value.trim(),receivedBy=$('mJobReceivedBy').value.trim();
-    if(!id||!report||!date||date>localDay())throw Error('Indica el informe y una fecha de culminación válida.');
-    const photos=await photoEvidence([...$('mJobPhotos').files]);if(uid()!==owner)throw Error('La sesión cambió.');const ref=docRef('services',id);
-    await runTransaction(db,async tx=>{const snap=await tx.get(ref);if(!snap.exists())throw Error('El trabajo ya no existe.');const fresh={...snap.data(),id};assertJobAction(fresh,'complete',state.invoices);
-      tx.update(ref,{status:'Completado',completion:{date,report,materials,receivedBy,teamId:fresh.teamId||'',teamName:fresh.teamName||'',photos},completedAt:serverTimestamp(),updatedAt:serverTimestamp()});});
-    $('mJobCompletion').hidden=true;jobCloseId='';jobsFilter='done';renderServices();showMobileNotice('Trabajo completado. Ya puedes facturarlo.','ok');
-  }catch(err){showMobileNotice(firebaseMessage(err),'danger');}finally{button.disabled=false;}
-});
+    const owner=uid(),fresh=await getDoc(docRef('quotes',id));if(!fresh.exists()||uid()!==owner)throw Error('Cotización no disponible.');
+    const q={id,...fresh.data()};if(!['Borrador','Enviada','Aprobada'].includes(quoteStatus(q,localDay())))throw Error('Esta cotización no está disponible para enviar.');
+    state.quotes=[q,...state.quotes.filter(x=>x.id!==id)];
+    const portal=await syncMobilePortal(q.clientId);if(uid()!==owner)throw Error('La sesión cambió.');
+    const link=await shortDocumentLink(portal,'quote',q.id,/oasis/i.test(state.profile?.businessName||'')?'https://oasisservicepr.com/f/':undefined);
+    const msg=`Saludos, ${q.clientName||'cliente'}. Le compartimos la cotización ${q.number||''} por ${money(quoteTotals(q).total)}. Puede revisarla aquí: ${link}`;
+    const phone=phoneLink(clientBy(q.clientId));
+    $('mQuoteShareTitle').textContent=q.number+' · '+q.clientName;$('mQuoteShareLink').value=link;
+    $('mQuoteShareActions').innerHTML=`<a href="${esc(link)}" target="_blank" rel="noopener">Abrir enlace</a>${phone?`<a href="${esc(phone+'?text='+encodeURIComponent(msg))}" target="_blank" rel="noopener">WhatsApp</a>`:''}<button type="button" id="mQuoteCopy">Copiar enlace</button>`;
+    $('mQuoteSharePanel').hidden=false;$('mQuoteSharePanel').scrollIntoView({block:'start',behavior:'smooth'});
+  }catch(error){showMobileNotice(firebaseMessage(error),'danger');}finally{quoteBusy=false;if(button)button.disabled=false;}
+}
+async function markQuoteSent(q,button){
+  if(quoteBusy||!confirm('¿Confirmas que ya enviaste esta cotización al cliente?'))return;
+  quoteBusy=true;button.disabled=true;
+  try{const ref=docRef('quotes',q.id);await runTransaction(db,async tx=>{const s=await tx.get(ref);if(!s.exists()||s.data().clientDecision||quoteStatus(s.data(),localDay())!=='Borrador')throw Error('La cotización cambió de estado.');tx.update(ref,{status:'Enviada',updatedAt:serverTimestamp()});});showMobileNotice('Cotización marcada como enviada.','ok');}
+  catch(error){showMobileNotice(firebaseMessage(error),'danger');}finally{quoteBusy=false;button.disabled=false;}
+}
+async function convertMobileQuote(q,button){
+  if(quoteBusy||!quoteCanInvoice(q,state.invoices)||!confirm('¿Crear una factura pendiente por '+money(quoteTotals(q).total)+'? No se registrará ningún cobro.'))return;
+  quoteBusy=true;button.disabled=true;
+  try{
+    const owner=uid(),day=localDay(),number=await nextInvoiceNumber(db,owner,state.invoices,day),quoteRef=docRef('quotes',q.id),invoiceRef=docRef('invoices','quote-'+q.id);
+    await runTransaction(db,async tx=>{
+      const [qs,is]=await Promise.all([tx.get(quoteRef),tx.get(invoiceRef)]);
+      if(!qs.exists()||is.exists())throw Error('La cotización ya tiene una factura o no existe.');
+      const current={id:q.id,...qs.data()};
+      if(!quoteCanInvoice(current,state.invoices)||quoteRevision(current)!==quoteRevision(q))throw Error('La cotización cambió. Revisa antes de facturar.');
+      const payload=quoteInvoicePayload(current,number,day,addDays(day,15));
+      tx.set(invoiceRef,{...payload,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+      tx.update(quoteRef,{status:'Convertida',convertedInvoiceId:invoiceRef.id,approvedAt:current.approvedAt||day,updatedAt:serverTimestamp()});
+    });
+    if(uid()!==owner)return;showMobileNotice('Factura pendiente creada. No se registró cobro.','ok');
+  }catch(error){showMobileNotice(firebaseMessage(error),'danger');}finally{quoteBusy=false;button.disabled=false;}
+}
 document.addEventListener('click',async e=>{
-  const filter=e.target.closest('[data-job-filter]');if(filter){jobsFilter=filter.dataset.jobFilter;renderServices();return;}
-  const candidate=e.target.closest('[data-job-calendar-index]');if(candidate){const event=calendarEvents[Number(candidate.dataset.jobCalendarIndex)];if(event)openJobForm({event});return;}
-  const follow=e.target.closest('[data-job-followup]');if(follow){const f=state.followups.find(x=>x.id===follow.dataset.jobFollowup);if(f)openJobForm({clientId:f.clientId,followup:f});return;}
-  const client=e.target.closest('[data-job-client]');if(client){const c=clientBy(client.dataset.jobClient);openJobForm({clientId:c.id,request:c.oasisServiceRequest});return;}
-  const b=e.target.closest('[data-job-action]');if(!b)return;const job=state.services.find(s=>s.id===b.dataset.jobId),action=b.dataset.jobAction;if(!job)return;
-  try{assertJobAction(job,action,state.invoices);
-    if(action==='edit'){openJobForm({job});return;}
-    if(action==='complete'){openJobCompletion(job);return;}
-    if(action==='invoice'){startInvoiceForJob(job);return;}
-    if(action==='cancel'&&!confirm('¿Cancelar este trabajo? Quedará en el historial.'))return;
-    b.disabled=true;const ref=docRef('services',job.id);
-    await runTransaction(db,async tx=>{const snap=await tx.get(ref);if(!snap.exists())throw Error('El trabajo ya no existe.');assertJobAction({...snap.data(),id:job.id},action,state.invoices);tx.update(ref,action==='start'?{status:'En proceso',startedAt:serverTimestamp(),updatedAt:serverTimestamp()}:{status:'Cancelado',cancelledAt:serverTimestamp(),updatedAt:serverTimestamp()});});
-    showMobileNotice(action==='start'?'Trabajo iniciado.':'Trabajo cancelado.','ok');
-  }catch(err){showMobileNotice(firebaseMessage(err),'danger');}finally{b.disabled=false;}
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.quoteFilter){quoteFilter=b.dataset.quoteFilter;renderQuotes();return;}
+  if(b.dataset.removeQuoteLine!==undefined){const lines=readQuoteLines();lines.splice(Number(b.dataset.removeQuoteLine),1);writeQuoteLines(lines.length?lines:[{description:'',qty:1,price:''}]);return;}
+  if(b.dataset.quoteClient){openQuoteForm(null,b.dataset.quoteClient);return;}
+  if(b.id==='mQuoteCopy'){try{await navigator.clipboard.writeText($('mQuoteShareLink').value);showMobileNotice('Enlace copiado.','ok');}catch{$('mQuoteShareLink').select();showMobileNotice('Selecciona y copia el enlace.','warn');}return;}
+  const id=b.dataset.viewQuote||b.dataset.editQuote||b.dataset.shareQuote||b.dataset.sentQuote||b.dataset.convertQuoteMobile;if(!id)return;
+  const q=state.quotes.find(x=>x.id===id);if(!q)return;
+  if(b.dataset.viewQuote)openQuoteDoc(q);
+  else if(b.dataset.editQuote)openQuoteForm(q);
+  else if(b.dataset.shareQuote)await prepareQuoteLink(id,b);
+  else if(b.dataset.sentQuote)await markQuoteSent(q,b);
+  else if(b.dataset.convertQuoteMobile)await convertMobileQuote(q,b);
 });
 
 // Search clients without opening a long native select menu.
@@ -1656,15 +1675,10 @@ document.addEventListener('click',e=>{
   const add=e.target.closest('[data-add-client]');
   if(add){returnClientPicker=add.dataset.addClient;switchTab('mClients');$('mNewClientPanel').open=true;$('mClientName').focus({preventScroll:true});$('mNewClientPanel').scrollIntoView({block:'start',behavior:'smooth'});return;}
   if(!e.target.closest('.client-picker'))for(const id of ['mInvClient','mFollowClient']){$(id+'Results').hidden=true;$(id+'Search').setAttribute('aria-expanded','false');}
-  const agenda=e.target.closest('[data-agenda-filter]');if(agenda){agendaFilter=agenda.dataset.agendaFilter;document.querySelectorAll('[data-agenda-filter]').forEach(b=>b.classList.toggle('active',b===agenda));jobsFilter=agendaFilter==='next'?'upcoming':agendaFilter;switchTab('mServices');renderServices();}
   const history=e.target.closest('[data-client-history]');if(history){$('mHistorySearch').value=clientBy(history.dataset.clientHistory).name||'';renderHistory();switchTab('mHistory');}
 });
-let agendaFilter='next';
 function renderMobileTools(){
   mobileStripe.render();
-  const now=today(),end=plusDays(7);
-  const services=sorted(state.services).filter(s=>!['Completado','Completada','Cancelado','Cancelada','Facturado'].includes(s.status||s.fields?.[3]||'')).filter(s=>agendaFilter==='today'?s.date===now:agendaFilter==='overdue'?s.date&&s.date<now:s.date>=now&&s.date<=end).reverse();
-  $('mAgendaList').innerHTML=services.length?services.map(s=>{const c=clientBy(s.clientId),address=c.address||c.city;return `<article class="row-card"><div class="top"><div><h4>${esc(s.clientName||c.name||'Cliente')}</h4><p>${esc(s.title||s.serviceType||'Servicio')}</p></div>${statusBadge(s.status||'Pendiente')}</div><p>${esc(s.date||'Sin fecha')} ${esc(s.time||'')}</p><p>${esc(address||'Sin dirección')}</p><div class="actions">${address?`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}" target="_blank" rel="noopener">Ver ruta</a>`:''}<button data-tab="mServices" type="button">Gestionar trabajos</button></div></article>`;}).join(''):'<div class="empty">No hay trabajos en este periodo.</div>';
   const q=normalizeClientSearch($('mReceivableSearch').value);
   const invoices=sorted(state.invoices).filter(i=>!['Cancelada','Borrador'].includes(invoiceStatus(i))&&invoiceBalance(i)>0);
   $('mReceivableTotal').textContent=money(invoices.reduce((a,i)=>a+invoiceBalance(i),0))+' pendiente · '+invoices.length+' facturas';

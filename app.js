@@ -1478,36 +1478,26 @@ async function convertQuoteToInvoice(id){
   }
   const items=await classifyInvoiceLabor(quoteItemsFallback(q),esc,money);
   if(!items)return;
-  const t=quoteTotals(q);
-  const number='INV-'+String(Date.now()).slice(-7);
-  const ref=await add('invoices',{
-    number,
-    date:today(),
-    quoteId:q.id,
-    quoteNumber:q.number||'',
-    sourceType:'quote',
-    serviceId:q.convertedServiceId||'',
-    clientId:q.clientId||'',
-    clientName:q.clientName||'',
-    serviceTitle:q.title||q.serviceType||'Servicio cotizado',
-    items,
-    fields:q.fields||[],
-    subtotal:t.subtotal,
-    ivu:t.ivu,
-    taxPercent:t.taxPercent,
-    total:t.total,
-    status:'Pendiente',
-    dueDate:plusDays(15),
-    notes:q.notes||'Factura generada desde cotización aprobada.',
-    terms:q.terms||'Pago según acuerdo.'
-  });
-  if(ref?.id){
-    await updateDoc(docPath('quotes',id),{status:'Convertida',convertedInvoiceId:ref.id,approvedAt:q.approvedAt||today(),updatedAt:serverTimestamp()});
-    show('billing');
-    alert('Factura creada desde la cotización. Ya está en Facturación lista para cobrar.');
-  }else{
-    show('billing');
-  }
+  const t=quoteTotals(q),owner=uid(),date=today();
+  const revision=row=>row.updatedAt?.seconds!==undefined?row.updatedAt.seconds+':'+(row.updatedAt.nanoseconds||0):String(row.updatedAt||'');
+  try{
+    const number=await nextInvoiceNumber(db,owner,state.invoices,date);
+    const quoteRef=docPath('quotes',id),invoiceRef=docPath('invoices','quote-'+id);
+    await runTransaction(db,async tx=>{
+      const [qs,is]=await Promise.all([tx.get(quoteRef),tx.get(invoiceRef)]);
+      if(!qs.exists()||is.exists())throw Error('La cotización ya tiene factura o no está disponible.');
+      const fresh={id,...qs.data()};
+      if(fresh.convertedInvoiceId||!quoteCanInvoice(fresh)||revision(fresh)!==revision(q))throw Error('La cotización cambió. Vuelve a abrirla.');
+      tx.set(invoiceRef,{number,date,quoteId:q.id,quoteNumber:q.number||'',sourceType:'quote',
+        serviceId:q.convertedServiceId||'',clientId:q.clientId||'',clientName:q.clientName||'',
+        serviceTitle:q.title||q.serviceType||'Servicio cotizado',invoiceType:q.serviceType||'Servicio',
+        items,fields:q.fields||[],subtotal:t.subtotal,ivu:t.ivu,taxPercent:t.taxPercent,total:t.total,
+        status:'Pendiente',dueDate:plusDays(15),notes:q.notes||'Factura generada desde cotización aprobada.',
+        terms:q.terms||'Pago según acuerdo.',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+      tx.update(quoteRef,{status:'Convertida',convertedInvoiceId:invoiceRef.id,approvedAt:q.approvedAt||date,updatedAt:serverTimestamp()});
+    });
+    if(uid()===owner){show('billing');alert('Factura creada desde la cotización. Ya está en Facturación lista para cobrar.');}
+  }catch(error){alert(error.message||'No se pudo convertir la cotización.');}
 }
 
 
