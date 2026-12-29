@@ -13,6 +13,7 @@
   <link rel="apple-touch-icon" href="assets/logo.png" />
   <link rel="stylesheet" href="mobile.css?v=116" />
   <link rel="stylesheet" href="mobile-field.css?v=136" />
+  <link rel="stylesheet" href="mobile-jobs.css?v=1" />
 <script>
 (()=>{const incoming=new URL(location.href);if(incoming.searchParams.has('access')||incoming.searchParams.has('token')){const portal=new URL('./portal/',incoming);portal.search=incoming.search;portal.hash=incoming.hash;location.replace(portal);}})();
 </script>
@@ -130,7 +131,26 @@
       </div>
     </section>
 
-    <section id="mServices" class="mobile-view"><div class="mobile-card"><div class="section-row"><h3>Mis trabajos</h3><span class="muted">Pendientes y próximos</span></div><input id="mServiceSearch" class="search" type="search" placeholder="Buscar cliente o trabajo" aria-label="Buscar trabajos" /><div id="mServiceList" class="mobile-list"></div></div></section>
+    <section id="mServices" class="mobile-view">
+      <div class="jobs-hero"><div><small>OPERACIONES</small><h2>Mis trabajos</h2><p>Agenda, ejecución y facturación.</p></div><button id="mJobNew" type="button" class="primary">+ Trabajo</button></div>
+      <div id="mJobStats" class="jobs-stats" aria-label="Resumen de trabajos"></div>
+      <details id="mJobCalendar" class="mobile-card jobs-panel"><summary>Calendarios y solicitudes</summary><p class="muted">Abre tu agenda o importa citas desde un archivo .ics. Revisa y confirma el cliente antes de crear el trabajo.</p><div id="mJobLinks" class="actions"></div><label>Importar calendario (.ics)<input id="mJobICS" type="file" accept=".ics,text/calendar"></label><div id="mJobCalendarList"></div><button data-tab="mClients" type="button" class="ghost-btn">Solicitudes de Oasis / clientes</button></details>
+      <div id="mJobFormPanel" class="mobile-card jobs-panel" hidden><div class="section-row"><h3 id="mJobFormTitle">Nuevo trabajo</h3><button id="mJobClose" type="button">Cerrar</button></div>
+        <form id="mJobForm" class="stack"><label>Buscar cliente<input id="mJobClientSearch" type="search" placeholder="Nombre o teléfono" autocomplete="off"></label><label>Cliente *<select id="mJobClient" required><option value="">Selecciona cliente</option></select></label>
+          <label>Trabajo *<input id="mJobTitle" required maxlength="180" placeholder="Ej. Mantenimiento preventivo"></label>
+          <label>Tipo<select id="mJobType"><option>Servicio</option><option>Mantenimiento</option><option>Instalación</option><option>Diagnóstico</option><option>Reparación</option><option>Otro</option></select></label>
+          <div class="jobs-two"><label>Fecha *<input id="mJobDate" type="date" required></label><label>Hora<input id="mJobTime" type="time"></label></div>
+          <label>Dirección del trabajo<input id="mJobAddress" maxlength="500" placeholder="Dirección del cliente"></label>
+          <label>Estimado ($)<input id="mJobAmount" type="number" min="0" max="1000000" step="0.01" inputmode="decimal"></label>
+          <label>Instrucciones / solicitud<textarea id="mJobNotes" rows="4" maxlength="6000"></textarea></label>
+          <p id="mJobSource" class="muted"></p><button type="submit" class="primary" id="mJobSave">Guardar trabajo</button>
+        </form>
+      </div>
+      <div id="mJobCompletion" class="mobile-card jobs-panel" hidden><div class="section-row"><h3>Cierre del trabajo</h3><button id="mJobCloseCompletion" type="button">Cerrar</button></div>
+        <form id="mJobCompletionForm" class="stack"><p id="mJobCompletionTitle"></p><label>Fecha de culminación *<input id="mJobCompletedDate" type="date" required></label><label>Trabajo realizado / hallazgos *<textarea id="mJobReport" required rows="4" maxlength="12000"></textarea></label><label>Materiales utilizados<textarea id="mJobMaterials" rows="2" maxlength="4000"></textarea></label><label>Recibido por<input id="mJobReceivedBy" maxlength="180"></label><label>Fotos (hasta 3)<input id="mJobPhotos" type="file" accept="image/*" multiple></label><p class="muted">Las fotos se comprimen y quedan asociadas a la orden.</p><button id="mJobCompleteSave" type="submit" class="primary">Completar trabajo</button></form>
+      </div>
+      <div class="mobile-card jobs-panel"><input id="mServiceSearch" class="search" type="search" placeholder="Buscar cliente o trabajo" aria-label="Buscar trabajos"><div class="jobs-filters" role="group" aria-label="Estado del trabajo"><button data-job-filter="all" type="button" class="active">Abiertos</button><button data-job-filter="today" type="button">Hoy</button><button data-job-filter="upcoming" type="button">Próximos</button><button data-job-filter="active" type="button">En progreso</button><button data-job-filter="overdue" type="button">Atrasados</button><button data-job-filter="done" type="button">Historial</button><button data-job-filter="invoices" type="button">Facturas sin orden</button></div><div id="mServiceList" class="mobile-list"></div></div>
+    </section>
     <section id="mMore" class="mobile-view"><div class="field-heading"><span>ESPACIO DE TRABAJO</span><h2>Más posibilidades.</h2><p>Herramientas para resolver desde donde estés.</p></div><div class="tool-grid">
 <button data-tab="mAgenda" data-icon="calendar" type="button"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v16H4z M8 2v6 M16 2v6 M4 10h16"/></svg><b>Agenda de trabajo</b><small>Hoy, próximos y pendientes</small></button>
 <button data-tab="mLabor" type="button"><b>Ganancias de labor</b><small>Mano de obra facturada</small></button>
@@ -376,10 +396,10 @@
   </main>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script type="module" src="mobile.js?v=164-oasis-rewards"></script>
+  <script type="module" src="mobile.js?v=165-jobs"></script>
   <script>
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?v=164').catch(()=>{}));
+      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js?v=165').catch(()=>{}));
     }
   </script>
 </body>

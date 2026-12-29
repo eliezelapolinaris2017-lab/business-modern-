@@ -1,3 +1,4 @@
+import { localDay,jobInvoice,jobStage,jobRows,assertJobAction,invoiceKind,laborKind,jobPayload,parseCalendarICS,calendarJobId,calendarLink,photoEvidence } from './mobile-jobs.js?v=1';
 import {showPaymentReference,readPaymentReference} from './payment-reference.js?v=1';
 import { setupMobileStripe } from './mobile-stripe.js?v=3';
 import { rewardsState, rewardsAsk, rewardsDashboard, rewardsHistoryText } from './oasis-rewards.js?v=2';
@@ -17,7 +18,8 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from
 import { getFirestore, collection, doc, getDoc, getDocsFromServer, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, runTransaction, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v164-rewards';
+const APP_VERSION = 'v165-jobs';
+let invoiceJobId='';
 let importedRequest = null;
 let deferredInstallPrompt = null;
 let updateWaiting = null;
@@ -127,7 +129,7 @@ let documentOrigin=null;
 function switchTab(id){
   if (!document.getElementById(id)?.classList.contains('mobile-view')) return;
   viewMemory.save();
-  const titles = {mDashboard:'Tu operación en la calle',mServices:'Trabajos pendientes',mInvoice:'Nueva factura',mInvoices:'Facturas',mClients:'Clientes',mFollowups:'Seguimientos',mHistory:'Historial',mSync:'Aplicación y sincronización',mMore:'Más herramientas',mAgenda:'Agenda de trabajo',mReceivable:'Cuentas por cobrar',mCalculator:'Calculadora de precio',mLabor:'Ganancias de labor'};
+  const titles = {mDashboard:'Tu operación en la calle',mServices:'Centro de trabajos',mInvoice:'Nueva factura',mInvoices:'Facturas',mClients:'Clientes',mFollowups:'Seguimientos',mHistory:'Historial',mSync:'Aplicación y sincronización',mMore:'Más herramientas',mAgenda:'Agenda de trabajo',mReceivable:'Cuentas por cobrar',mCalculator:'Calculadora de precio',mLabor:'Ganancias de labor'};
   document.querySelector('.mobile-top p').textContent = titles[id] || 'Nexus Mobile';
   document.querySelectorAll('.mobile-tabs button').forEach(b => {
     const selected = b.dataset.tab === id || (b.dataset.tab === 'mMore' && ['mFollowups','mHistory','mSync','mAgenda','mReceivable','mCalculator','mLabor'].includes(id));
@@ -135,12 +137,13 @@ function switchTab(id){
   });
   document.querySelectorAll('.mobile-view').forEach(v => v.classList.toggle('active', v.id === id));
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
+  if(id==='mServices')renderServices();
   if(id==='mLabor')renderInvoiceLabor($('mLabor'),state.invoices,laborToday(),money,esc,invoiceStatus,openInvoiceDoc);
   viewMemory.recall();
 }
 
 document.addEventListener('click', async e => {
-  const tab = e.target.closest('[data-tab]'); if(tab){ if(tab.dataset.tab==='mInvoice'&&editingInvoiceId)resetMobileInvoiceEditor();switchTab(tab.dataset.tab); return; }
+  const tab = e.target.closest('[data-tab]'); if(tab){ if(tab.dataset.tab==='mInvoice'&&(editingInvoiceId||invoiceJobId))resetMobileInvoiceEditor();switchTab(tab.dataset.tab); return; }
   const invClient = e.target.closest('[data-new-invoice-client]'); if(invClient){ startInvoiceForClient(invClient.dataset.newInvoiceClient); return; }
   if(e.target.closest('#mClearClient')){ $('mClientForm')?.reset(); importedRequest=null; return; }
   const f = e.target.closest('[data-follow-filter]'); if(f){ currentFilter = f.dataset.followFilter; document.querySelectorAll('[data-follow-filter]').forEach(b => b.classList.toggle('active', b === f)); renderFollowups(); return; }
@@ -333,6 +336,7 @@ onAuthStateChanged(auth, async user => {
   COLS.forEach(c=>state[c]=[]);
   mobileStripe.reset();
   clearMobileRequest();
+  hideJobForm();$('mJobCompletion').hidden=true;jobCloseId='';calendarEvents=[];$('mJobCalendarList').innerHTML='';jobsFilter='all';
   $('mClientForm').reset();
   mobileInventory=[];
   mobileInventoryMessage='Cargando existencias…';
@@ -432,6 +436,7 @@ async function reviewMobileRequest(){
         });
         status.textContent='Inscripción de Oasis Rewards registrada en el expediente existente.';
       }
+      if(confirm('¿Preparar un trabajo con esta solicitud para '+existing.name+'?'))openJobForm({clientId:existing.id,request:data});
       return;
     }
     const inputs=[...Object.values(requestClientFields),'mClientNotes','mClientTag'];
@@ -503,7 +508,8 @@ async function saveMobileClient(e){
     $('mNewClientPanel').open=false;
     $('mClientSearch').value=payload.name;
     renderClients();
-    showMobileNotice('Cliente guardado con su solicitud de Oasis.','ok');
+    showMobileNotice('Cliente guardado. Confirma la fecha del trabajo.','ok');
+    openJobForm({clientId:ref.id,request:payload.oasisServiceRequest});
     return;
   }
   if(importing)clearMobileRequest();
@@ -517,11 +523,28 @@ async function saveMobileClient(e){
   finally{if(button)button.disabled=false;}
 }
 function startInvoiceForClient(clientId){
-  if(editingInvoiceId)resetMobileInvoiceEditor();
+  if(editingInvoiceId||invoiceJobId)resetMobileInvoiceEditor();
   switchTab('mInvoice');
   const sel = $('mInvClient');
   if(sel)chooseMobileClient('mInvClient',clientId||'');
   $('mInvClientSearch')?.scrollIntoView({block:'center'});
+}
+function startInvoiceForJob(job){
+  try{
+    assertJobAction(job,'invoice',state.invoices);
+    if(!clientBy(job.clientId).id)throw Error('El cliente del trabajo no está disponible.');
+    resetMobileInvoiceEditor();invoiceJobId=job.id;
+    switchTab('mInvoice');chooseMobileClient('mInvClient',job.clientId);
+    $('mInvoiceEditorTitle').textContent='Facturar trabajo · '+(job.title||'Servicio');
+    $('mSaveDraft').hidden=true;
+    $('mInvType').value=invoiceKind(job.serviceType||job.title);
+    $('mInvDate').value=job.completion?.date||localDay();
+    $('mInvDue').value=[$('mInvDate').value,localDay()].sort().at(-1);
+    const items=job.items?.length?job.items:[{description:job.title||job.serviceType||'Servicio',qty:1,price:job.amount||0}];
+    invoiceLines=items.map(l=>({...newLine(l.description||l.desc||'',l.qty??l.quantity??1,l.price??l.unitPrice??0,l.discount||0,l.taxable!==false),laborCategory:l.laborCategory||laborKind(job.serviceType||job.title)}));
+    $('mInvNotes').value=String(job.completion?.report||'').slice(0,300);
+    renderInvoiceLines();$('mInvoiceEditorTitle').scrollIntoView({block:'start'});
+  }catch(err){showMobileNotice(err.message,'danger');}
 }
 function updateInvoicePaymentReference(){
   const collecting=!editingInvoiceId && $('mInvStatus').value==='Pagada';
@@ -701,7 +724,7 @@ Gracias por considerar a Oasis Air Cleaner Services LLC.`;
   if(followupMaintenanceOffer(f,business,today))return maintenanceRecoveryOffer(name,business.confirmafyCalendarUrl);
   return maintenanceReminder(name,business.confirmafyCalendarUrl,overdue);
 }
-function followCard(f){ const c = clientBy(f.clientId); const phone = phoneLink(c); const text=mobileFollowupMessage(f,c); return `<div class="row-card"><div class="top"><div><h4>${esc(f.title || f.type || 'Seguimiento')}</h4><p>${esc(f.clientName || c.name || 'Cliente')} · ${esc(f.dueDate || 'Sin fecha')}</p></div>${statusBadge(followStatus(f))}</div><p>${esc(f.type || '')} · cada ${esc(f.intervalMonths || 6)} meses</p><div class="actions">${phone ? `<a href="${phone}?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<button data-complete-follow="${esc(f.id)}" type="button">Completar</button><button class="danger" data-delete-follow="${esc(f.id)}" type="button">Borrar</button></div></div>`; }
+function followCard(f){ const c = clientBy(f.clientId); const phone = phoneLink(c); const text=mobileFollowupMessage(f,c); return `<div class="row-card"><div class="top"><div><h4>${esc(f.title || f.type || 'Seguimiento')}</h4><p>${esc(f.clientName || c.name || 'Cliente')} · ${esc(f.dueDate || 'Sin fecha')}</p></div>${statusBadge(followStatus(f))}</div><p>${esc(f.type || '')} · cada ${esc(f.intervalMonths || 6)} meses</p><div class="actions">${phone ? `<a href="${phone}?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<button data-job-followup="${esc(f.id)}" type="button">Programar trabajo</button><button data-complete-follow="${esc(f.id)}" type="button">Completar</button><button class="danger" data-delete-follow="${esc(f.id)}" type="button">Borrar</button></div></div>`; }
 
 function renderFollowups(){
   let rows = followupRows();
@@ -720,7 +743,7 @@ function renderClients(){
   const q = String($('mClientSearch')?.value || '').toLowerCase();
   const rows = state.clients.filter(c => [c.name,c.phone,c.email,c.address].join(' ').toLowerCase().includes(q)).sort((a,b)=>String(a.name||'').trim().localeCompare(String(b.name||'').trim(),'es',{sensitivity:'base'}));
   $('mClientCount').textContent = `${state.clients.length} clientes`;
-  $('mClientList').innerHTML = rows.length ? rows.map(c => { const invs = state.invoices.filter(i => i.clientId === c.id), fol = state.followups.filter(f => f.clientId === c.id); return `<div class="row-card"><div class="top"><div><h4>${esc(c.name || 'Cliente')}</h4><p>${esc(c.phone || '')} ${c.email ? '· ' + esc(c.email) : ''}</p></div><span class="badge">${invs.length} fac.</span></div><p>${esc(c.address || c.city || '')}</p>${c.oasisRewards ? rewardsMobileBadge(c) : ''}${c.oasisServiceRequest ? `<details><summary>Ver solicitud de Oasis</summary><p>${esc(c.notes||serviceRequestNotes(c.oasisServiceRequest)).replace(/\n/g,'<br>')}</p></details>` : ''}<div class="actions"><button data-new-invoice-client="${esc(c.id)}" type="button">Facturar</button><button data-client-history="${esc(c.id)}" type="button">Historial</button>${phoneLink(c) ? `<a href="${phoneLink(c)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<span class="badge">${fol.length} seg.</span></div></div>`; }).join('') : '<div class="empty">Sin clientes.</div>';
+  $('mClientList').innerHTML = rows.length ? rows.map(c => { const invs = state.invoices.filter(i => i.clientId === c.id), fol = state.followups.filter(f => f.clientId === c.id); return `<div class="row-card"><div class="top"><div><h4>${esc(c.name || 'Cliente')}</h4><p>${esc(c.phone || '')} ${c.email ? '· ' + esc(c.email) : ''}</p></div><span class="badge">${invs.length} fac.</span></div><p>${esc(c.address || c.city || '')}</p>${c.oasisRewards ? rewardsMobileBadge(c) : ''}${c.oasisServiceRequest ? `<details><summary>Ver solicitud de Oasis</summary><p>${esc(c.notes||serviceRequestNotes(c.oasisServiceRequest)).replace(/\n/g,'<br>')}</p></details>` : ''}<div class="actions"><button data-new-invoice-client="${esc(c.id)}" type="button">Facturar</button><button data-job-client="${esc(c.id)}" type="button">Programar trabajo</button><button data-client-history="${esc(c.id)}" type="button">Historial</button>${phoneLink(c) ? `<a href="${phoneLink(c)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<span class="badge">${fol.length} seg.</span></div></div>`; }).join('') : '<div class="empty">Sin clientes.</div>';
 }
 function renderHistory(){
   const q = String($('mHistorySearch')?.value || '').toLowerCase();
@@ -741,6 +764,7 @@ function renderSyncDetails(){
   $('mSyncDetails').innerHTML = [['Versión', APP_VERSION], ['Estado', online], ['Modo', standalone], ['Clientes', state.clients.length], ['Facturas', state.invoices.length], ['Cobros', state.payments.length], ['Seguimientos', state.followups.length], ['Cotizaciones', state.quotes.length], ['Servicios', state.services.length]].map(x => `<div class="metric"><small>${x[0]}</small><b>${x[1]}</b></div>`).join('');
 }
 function resetMobileInvoiceEditor(){
+  invoiceJobId='';
   editingInvoiceId=null;
   renderMobilePaymentCorrection();
   $('mInvoiceForm').reset();
@@ -756,6 +780,7 @@ function resetMobileInvoiceEditor(){
   renderSelects();chooseMobileClient('mInvClient','');renderInvoiceLines();setInvoiceStatus('Pendiente');
 }
 function editMobileInvoice(id){
+  invoiceJobId='';
   const inv=state.invoices.find(i=>i.id===id);if(!inv)return;
   invoiceEditReturnView=document.querySelector('.mobile-view.active')?.id||'mInvoices';
   if(inv.status==='Cancelada')return alert('La factura está cancelada.');
@@ -872,6 +897,10 @@ async function saveInvoice(forcedStatus){
   if(editingInvoiceId&&!existing)return alert('No se encuentra la factura. Vuelve a abrirla.');
   const selectedClientId=$('mInvClient').value;
   const c=clientBy(selectedClientId);
+  const linkedJob=invoiceJobId&&!existing?state.services.find(s=>s.id===invoiceJobId):null;
+  if(invoiceJobId&&!linkedJob)return alert('El trabajo ya no está disponible.');
+  if(linkedJob&&linkedJob.clientId!==selectedClientId)return alert('La factura debe conservar el cliente de la orden.');
+  if(linkedJob){try{assertJobAction(linkedJob,'invoice',state.invoices);}catch(err){return alert(err.message);}}
   const sameClient=existing && selectedClientId===(existing.clientId||'');
   const selectedName=String(c.name||'').trim();
   if(!sameClient && (!c.id||!selectedName))return alert('Selecciona cliente.');
@@ -881,11 +910,13 @@ async function saveInvoice(forcedStatus){
   const calc = invoiceCalc();
   let status = forcedStatus || $('mInvStatus').value || 'Pendiente';
   if(existing){const paid=invoicePaid(existing);if(existing.status==='Pagada'&&paid===0){if(Math.abs(calc.total-Number(existing.total))>0.005)return alert('Esta factura figura pagada sin cobros vinculados. Revisa sus cobros antes de cambiar el total.');status='Pagada';}if(calc.total+0.005<paid)return alert('El total no puede ser menor al importe ya cobrado.');if(status==='Pagada'&&existing.status!=='Pagada'&&calc.total-paid>0.005)return alert('Guarda los cambios como pendiente y registra el pago desde Saldar factura.');status=paid>0?(calc.total-paid<=0.005?'Pagada':'Parcial'):(existing.status==='Pagada'?'Pagada':status==='Borrador'?'Borrador':'Pendiente');}
+  if(linkedJob&&status==='Borrador')return alert('Guarda una factura definitiva para cerrar el trabajo.');
   const number = $('mInvNumber').value || 'INV-M-' + String(Date.now()).slice(-7);
   const payload = { number, date:$('mInvDate').value, dueDate:$('mInvDue').value, ...(!sameClient ? {clientId:c.id,clientName:selectedName} : {}),
     ...(sameClient && !String(existing.clientName||'').trim() && selectedName ? {clientName:selectedName} : {}),
     invoiceType:$('mInvType').value,
     ...(!existing ? {serviceTitle:validLines[0].description} : {}), items:validLines.map(l => ({ description:l.description, qty:Number(l.qty||1), price:Number(l.price||0), discount:Number(l.discount||0), taxable:l.taxable !== false, total:lineNet(l), laborCategory:l.laborCategory||'', ...(l.inventoryItemId ? {inventoryItemId:l.inventoryItemId} : {}) })), subtotal:calc.subtotal, discount:calc.discount, ivu:calc.ivu, tax:calc.ivu, taxPercent:taxRate()*100, total:calc.total, status, notes:$('mInvNotes').value, terms:'Pago según acuerdo.', sourceType:'mobile-v62', paymentMethod:$('mInvPaymentMethod').value || '', updatedAt:serverTimestamp(), createdAt:serverTimestamp() };
+  if(linkedJob)Object.assign(payload,{serviceId:linkedJob.id,workOrderNumber:linkedJob.workOrderNumber||'',serviceTitle:linkedJob.title||linkedJob.serviceType||validLines[0].description,serviceDate:linkedJob.completion?.date||linkedJob.date||''});
   let reference;
   if(!existing && status==='Pagada'){
     if(!payload.paymentMethod){$('mInvPaymentMethod').focus();return alert('Selecciona el método de pago.');}
@@ -906,8 +937,8 @@ async function saveInvoice(forcedStatus){
   const payment=status==='Pagada' ? {invoiceNumber:payload.number,date:payload.date||today(),
     method:payload.paymentMethod,...(reference?{reference}:{}),amount:calc.total,sourceType:'mobile-mark-paid',note:'Pago registrado al crear factura móvil',
     createdAt:serverTimestamp()} : null;
-  const ref=materials.length || payment
-    ? await saveMobileInvoiceWithInventory(payload,materials,payment)
+  const ref=materials.length || payment || linkedJob
+    ? await saveMobileInvoiceWithInventory(payload,materials,payment,linkedJob)
     : await addDoc(colRef('invoices'),payload);
   lastCreatedInvoiceId=ref.id;
   await createAutoFollowupFromInvoice(ref.id, payload).catch(err => console.warn('No se pudo crear seguimiento automático:', err));
@@ -915,12 +946,16 @@ async function saveInvoice(forcedStatus){
   }catch(error){alert('No se pudo guardar la factura: '+(error.message||error));}
   finally{invoiceSaving=false;if(button)button.disabled=false;}
 }
-async function saveMobileInvoiceWithInventory(payload,materials,payment){
-  const invoice=doc(colRef('invoices'));
+async function saveMobileInvoiceWithInventory(payload,materials,payment,linkedJob=null){
+  const invoice=linkedJob?docRef('invoices','service-'+linkedJob.id):doc(colRef('invoices'));
+  const serviceRef=linkedJob?docRef('services',linkedJob.id):null;
+  const followRef=linkedJob?.followupId?docRef('followups',linkedJob.followupId):null;
   const paymentRef=payment ? doc(colRef('payments')) : null;
   const refs=materials.map(line=>docRef('inventory',line.id));
   return runTransaction(db,async tx=>{
     const stocks=await Promise.all(refs.map(ref=>tx.get(ref)));
+    const followSnap=followRef?await tx.get(followRef):null;
+    if(serviceRef){const [fresh,existingInvoice]=await Promise.all([tx.get(serviceRef),tx.get(invoice)]);if(existingInvoice.exists())throw Error('Este trabajo ya tiene una factura. Abre el historial.');if(!fresh.exists())throw Error('El trabajo ya no existe.');assertJobAction({...fresh.data(),id:linkedJob.id},'invoice',state.invoices);if(fresh.data().clientId!==payload.clientId)throw Error('El cliente de la orden cambió.');}
     materials.forEach((line,index)=>{
       const current=stocks[index].data();
       if(!current || current.archivedAt || current.name!==line.name || current.unit!==line.unit){
@@ -933,6 +968,8 @@ async function saveMobileInvoiceWithInventory(payload,materials,payment){
     const materialCost=materials.reduce((sum,line)=>sum+line.cost,0)/100;
     tx.set(invoice,materials.length?{...payload,inventoryUsage:materials,materialCost}:payload);
     if(paymentRef)tx.set(paymentRef,{...payment,invoiceId:invoice.id});
+    if(serviceRef)tx.update(serviceRef,{status:'Facturado',invoiceId:invoice.id,invoicedAt:serverTimestamp(),updatedAt:serverTimestamp()});
+    if(followSnap?.exists()&&followSnap.data().clientId===payload.clientId&&!['Completado','Completada','Cancelado','Cancelada'].includes(followSnap.data().status))tx.update(followRef,{status:'Completado',completedAt:payload.serviceDate||localDay(),workOrderId:linkedJob.id,invoiceId:invoice.id,updatedAt:serverTimestamp()});
     return invoice;
   });
 }
@@ -1458,20 +1495,123 @@ async function shareCurrentDoc(){
   }
 }
 
-// Read the shared service records without altering their workflow or billing state.
+// The mobile work centre uses existing /users/{uid}/services and the shared invoice ledger.
 function renderServices(){
-  const query = ($('mServiceSearch')?.value || '').trim().toLowerCase();
-  const rows = [...state.services].filter(s => {
-    const status = s.status || s.fields?.[3] || '';
-    const c = clientBy(s.clientId);
-    return !['Completado','Completada','Cancelado','Cancelada','Facturado'].includes(status) && `${s.title || s.serviceType || ''} ${s.clientName || c.name || ''} ${s.date || ''}`.toLowerCase().includes(query);
-  }).sort((a,b)=>String(a.date || '9999').localeCompare(String(b.date || '9999')));
-  $('mServiceList').innerHTML = rows.length ? rows.map(s=>{
-    const c=clientBy(s.clientId), address=c.address || c.city || '', phone=String(c.phone || '').replace(/[^+0-9]/g,'');
-    return `<article class="row-card"><div class="top"><div><h4>${esc(s.title || s.serviceType || 'Servicio')}</h4><p>${esc(s.clientName || c.name || 'Cliente')}</p></div>${statusBadge(s.status || s.fields?.[3] || 'Programado')}</div><p>${esc(s.date || 'Sin fecha')} ${esc(s.time || '')}</p><p>${esc(address)}</p><div class="actions">${phone?`<a href="tel:${esc(phone)}">Llamar</a>`:''}${phoneLink(c)?`<a href="${phoneLink(c)}" target="_blank" rel="noopener">WhatsApp</a>`:''}${address?`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}" target="_blank" rel="noopener">Ver ruta</a>`:''}<button data-new-invoice-client="${esc(s.clientId || '')}" type="button">Facturar cliente</button></div></article>`;
-  }).join('') : '<div class="empty">No hay trabajos pendientes para esta búsqueda.</div>';
+  const day=localDay(),invoices=state.invoices,clients=state.clients;
+  if(!['services','clients','invoices'].every(c=>mobilePortalLoaded.has(c))){$('mJobStats').innerHTML='';$('mServiceList').innerHTML='<div class="empty">Cargando trabajos y facturas…</div>';return;}
+  const q=$('mServiceSearch').value;
+  const counts=[['today','Hoy'],['upcoming','Próximos'],['active','En progreso'],['done','Historial']];
+  $('mJobStats').innerHTML=counts.map(([key,label])=>`<button type="button" data-job-filter="${key}" class="${jobsFilter===key?'active':''}"><b>${jobRows(state.services,invoices,key,day).length}</b><small>${label}</small></button>`).join('');
+  document.querySelectorAll('[data-job-filter]').forEach(b=>{b.classList.toggle('active',b.dataset.jobFilter===jobsFilter);b.setAttribute('aria-pressed',String(b.dataset.jobFilter===jobsFilter));});
+  const safeLink=url=>{try{const u=new URL(url);return u.protocol==='https:'?u.href:'';}catch{return '';}};
+  const calendar=safeLink(state.profile?.googleCalendarUrl)||'https://calendar.google.com/calendar/u/0/r';
+  const booking=safeLink(state.profile?.confirmafyCalendarUrl);
+  $('mJobLinks').innerHTML=`<a href="${esc(calendar)}" target="_blank" rel="noopener">Google Calendar</a>${booking?`<a href="${esc(booking)}" target="_blank" rel="noopener">Confirmafy</a>`:''}`;
+  if(!$('mJobFormPanel').hidden)renderJobClientOptions();
+  if(jobsFilter==='invoices'){
+    const associated=new Set(state.services.map(s=>s.invoiceId).filter(Boolean));
+    const rows=sorted(invoices).filter(i=>!i.serviceId&&!associated.has(i.id)&&!['Cancelada','Borrador'].includes(invoiceStatus(i))&&normalizeClientSearch([i.clientName,i.number,i.serviceTitle,i.invoiceType].join(' ')).includes(normalizeClientSearch(q))).slice(0,80);
+    $('mServiceList').innerHTML=rows.length?rows.map(i=>`<article class="row-card jobs-card"><div class="top"><div><h4>${esc(i.clientName||clientBy(i.clientId).name||'Cliente')}</h4><p>${esc(i.number)} · ${esc(i.date)}</p></div>${statusBadge(invoiceStatus(i))}</div><p>${esc(i.serviceTitle||i.invoiceType||'Servicio')} · ${money(i.total)}</p><small>Factura histórica sin orden de trabajo</small><div class="actions"><button data-view-invoice="${esc(i.id)}" type="button">Ver factura</button></div></article>`).join(''):'<div class="empty">No hay facturas sin orden para esta búsqueda.</div>';return;
+  }
+  const rows=jobRows(state.services,invoices,jobsFilter,day,q,clients);
+  $('mServiceList').innerHTML=rows.length?rows.slice(0,100).map(s=>{
+    const c=clientBy(s.clientId),inv=jobInvoice(s,invoices),stage=jobStage(s,invoices),address=s.workAddress||c.address||c.city||'',phone=String(c.phone||'').replace(/[^+0-9]/g,'');
+    const rewards=rewardsState(c,invoices,state.payments,day);
+    const report=s.completion?.report, photos=(s.completion?.photos||[]).filter(v=>typeof v==='string'&&v.startsWith('data:image/jpeg;base64,')&&v.length<=140000);
+    const status=stage==='billed'?'Facturado':stage==='done'?'Completado':stage==='cancelled'?'Cancelado':stage==='active'?'En proceso':s.date<day?'Atrasado':'Pendiente';
+    return `<article class="row-card jobs-card"><div class="top"><div><h4>${esc(s.title||s.serviceType||'Trabajo')}</h4><p>${esc(s.clientName||c.name||'Cliente')}</p></div>${statusBadge(status)}</div><p>${esc(s.date||'Sin fecha')} ${esc(s.scheduledTime||s.time||'')} · ${money(s.amount)}</p><p>${esc(address)}</p>${s.instructions?`<p class="job-report">${esc(s.instructions)}</p>`:''}${rewards?`<small>Oasis Rewards · ${esc(rewards.level)} · ${rewards.visits} visitas · ${rewards.review?'Revisión requerida':'Próxima tarifa '+money(rewards.low)+' / '+money(rewards.high)}</small>`:''}
+      ${report?`<details><summary>Informe de cierre</summary><p class="job-report">${esc(report)}</p><small>${esc(s.completion.date||'')} · ${esc(s.completion.receivedBy||'')}</small>${photos.length?`<div class="jobs-photos">${photos.map(p=>`<img src="${esc(p)}" alt="Evidencia del trabajo" loading="lazy">`).join('')}</div>`:''}</details>`:''}
+      ${inv?`<p><b>${esc(inv.number||'Factura')}</b> · ${esc(invoiceStatus(inv))} · Balance ${money(invoiceBalance(inv))}</p>`:''}
+      <div class="actions">${stage==='open'?`<button data-job-action="start" data-job-id="${esc(s.id)}" type="button" class="primary">Iniciar</button>`:''}${['open','active'].includes(stage)?`<button data-job-action="complete" data-job-id="${esc(s.id)}" type="button">Completar</button><button data-job-action="edit" data-job-id="${esc(s.id)}" type="button">Editar</button><button data-job-action="cancel" data-job-id="${esc(s.id)}" type="button">Cancelar</button>`:''}
+      ${stage==='done'?`<button data-job-action="invoice" data-job-id="${esc(s.id)}" type="button" class="primary">Facturar trabajo</button>`:''}${inv?`<button data-view-invoice="${esc(inv.id)}" type="button">Ver factura</button>${invoiceBalance(inv)>0&&!['Cancelada','Borrador'].includes(invoiceStatus(inv))?`<button data-mark-paid="${esc(inv.id)}" type="button">Cobrar</button>`:''}`:''}
+      ${['open','active'].includes(stage)?`${phone?`<a href="tel:${esc(phone)}">Llamar</a>`:''}${phoneLink(c)?`<a href="${esc(phoneLink(c))}" target="_blank" rel="noopener">WhatsApp</a>`:''}${address?`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}" target="_blank" rel="noopener">Ruta</a>`:''}${s.date?`<a href="${esc(calendarLink(s))}" target="_blank" rel="noopener">Añadir a Google Calendar</a>`:''}`:''}</div></article>`;
+  }).join(''):'<div class="empty">No hay trabajos en esta vista. Usa + Trabajo para programar un servicio.</div>';
 }
-$('mServiceSearch')?.addEventListener('input', renderServices);
+let jobsFilter='all',jobEditId='',jobNewRef='',jobCalendarEvent=null,jobFollowup=null,jobCloseId='',calendarEvents=[];
+function renderJobClientOptions(selected=$('mJobClient').value){
+  const search=$('mJobClientSearch').value;
+  const rows=search?searchClients(state.clients,search,50):[...state.clients].sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'es')).slice(0,300);
+  const current=clientBy(selected);if(current.id&&!rows.some(c=>c.id===current.id))rows.unshift(current);
+  $('mJobClient').innerHTML='<option value="">Selecciona cliente</option>'+rows.map(c=>`<option value="${esc(c.id)}">${esc(c.name||'Cliente')}${c.phone?' · '+esc(c.phone):''}</option>`).join('');
+  $('mJobClient').value=selected||'';
+}
+function hideJobForm(){ $('mJobFormPanel').hidden=true;jobEditId='';jobNewRef='';jobCalendarEvent=null;jobFollowup=null; }
+function openJobForm({clientId='',job=null,request=null,event=null,followup=null}={}){
+  switchTab('mServices');$('mJobCompletion').hidden=true;jobCloseId='';
+  $('mJobForm').reset();jobEditId=job?.id||'';jobNewRef=jobEditId?'':doc(colRef('services')).id;jobCalendarEvent=event;jobFollowup=followup;
+  $('mJobFormTitle').textContent=job?'Editar trabajo':'Nuevo trabajo';$('mJobFormPanel').hidden=false;
+  renderJobClientOptions(job?.clientId||clientId);const c=clientBy(job?.clientId||clientId);
+  $('mJobTitle').value=job?.title||event?.title||request?.service||followup?.title||followup?.type||'';
+  const kind=invoiceKind(job?.serviceType||event?.title||request?.service||followup?.type);$('mJobType').value=kind;
+  $('mJobDate').value=job?.date||event?.date||followup?.dueDate||localDay();$('mJobTime').value=job?.scheduledTime||job?.time||event?.time||'';
+  $('mJobAddress').value=job?.workAddress||event?.address||request?.address||c.address||c.city||'';
+  $('mJobAmount').value=job?.amount??'';
+  $('mJobNotes').value=job?.instructions||event?.notes||(request?serviceRequestNotes(request):'');
+  $('mJobSource').textContent=event?'Importación de calendario · revisa y confirma la cita.':request?'Solicitud de Oasis · confirma la fecha y hora de la visita.':followup?'Seguimiento existente · confirma la cita.':'';
+  $('mJobFormPanel').scrollIntoView({block:'start',behavior:'smooth'});
+}
+$('mJobNew').addEventListener('click',()=>openJobForm());
+$('mJobClose').addEventListener('click',hideJobForm);
+$('mJobClientSearch').addEventListener('input',()=>renderJobClientOptions());
+$('mJobClient').addEventListener('change',()=>{const c=clientBy($('mJobClient').value);if(!$('mJobAddress').value)$('mJobAddress').value=c.address||c.city||'';});
+$('mServiceSearch').addEventListener('input',renderServices);
+$('mJobForm').addEventListener('submit',async e=>{
+  e.preventDefault();const btn=$('mJobSave');if(btn.disabled)return;btn.disabled=true;
+  try{
+    const editId=jobEditId,event=jobCalendarEvent,followup=jobFollowup,newId=jobNewRef,owner=uid();
+    const c=clientBy($('mJobClient').value),id=editId||(event?await calendarJobId(event):followup?'followup-'+followup.id:newId);
+    const payload=jobPayload({title:$('mJobTitle').value,serviceType:$('mJobType').value,date:$('mJobDate').value,time:$('mJobTime').value,address:$('mJobAddress').value,notes:$('mJobNotes').value,amount:$('mJobAmount').value},c);
+    if(!id||!owner||uid()!==owner)throw Error('Abre nuevamente el formulario.');
+    if(!editId&&state.services.some(s=>s.id!==id&&s.clientId===c.id&&s.date===payload.date&&normalizeClientSearch(s.title)===normalizeClientSearch(payload.title)&&['open','active'].includes(jobStage(s,state.invoices)))&&!confirm('Ya existe un trabajo similar de este cliente en esa fecha. ¿Crear otro diferente?'))return;
+    const ref=docRef('services',id),clientRef=docRef('clients',c.id);
+    await runTransaction(db,async tx=>{
+      const [snap,cs]=await Promise.all([tx.get(ref),tx.get(clientRef)]);
+      if(!cs.exists())throw Error('El cliente ya no existe.');
+      if(editId){if(!snap.exists())throw Error('El trabajo ya no existe.');const fresh={...snap.data(),id};assertJobAction(fresh,'edit',state.invoices);const safePayload={...payload};delete safePayload.priority;if(jobStage(fresh,state.invoices)==='active'&&fresh.clientId!==payload.clientId)throw Error('No puedes cambiar el cliente de un trabajo iniciado.');if(fresh.items?.length&&fresh.amount===payload.amount&&fresh.title===payload.title&&fresh.serviceType===payload.serviceType)delete safePayload.items;else if(fresh.items?.length>1)throw Error('Esta orden tiene varias partidas. Edita su importe en escritorio.');tx.update(ref,{...safePayload,updatedAt:serverTimestamp()});}
+      else {if(snap.exists())throw Error('Esta cita o trabajo ya está registrado. No se creó un duplicado.');tx.set(ref,{...payload,status:'Pendiente',fields:[],sourceType:event?'calendar-ics':followup?'followup':'mobile-jobs',...(followup?{followupId:followup.id}:{}),...(event?{calendarEventId:event.uid}:{}),createdAt:serverTimestamp(),updatedAt:serverTimestamp()});}
+    });
+    hideJobForm();jobsFilter='all';$('mServiceSearch').value='';renderServices();showMobileNotice('Trabajo guardado y sincronizado.','ok');
+  }catch(err){showMobileNotice(firebaseMessage(err),'danger');}finally{btn.disabled=false;}
+});
+$('mJobICS').addEventListener('change',async e=>{
+  try{const file=e.target.files[0];if(!file)return;if(file.size>1500000)throw Error('Archivo demasiado grande.');
+    calendarEvents=parseCalendarICS(await file.text());
+    $('mJobCalendarList').innerHTML=calendarEvents.length?calendarEvents.slice(0,100).map((event,i)=>`<div class="jobs-calendar-event"><b>${esc(event.title)}</b><p>${esc(event.date)} ${esc(event.time)}</p><button data-job-calendar-index="${i}" type="button">Preparar trabajo</button></div>`).join(''):'<p class="muted">No hay eventos individuales compatibles en este archivo.</p>';
+  }catch(err){showMobileNotice(err.message,'danger');}finally{e.target.value='';}
+});
+function openJobCompletion(job){
+  hideJobForm();jobCloseId=job.id;$('mJobCompletionForm').reset();$('mJobCompletion').hidden=false;
+  $('mJobCompletionTitle').textContent=(job.clientName||'Cliente')+' · '+(job.title||'Trabajo');$('mJobCompletedDate').value=localDay();
+  $('mJobCompletion').scrollIntoView({block:'start',behavior:'smooth'});
+}
+$('mJobCloseCompletion').addEventListener('click',()=>{$('mJobCompletion').hidden=true;jobCloseId='';});
+$('mJobCompletionForm').addEventListener('submit',async e=>{
+  e.preventDefault();const button=$('mJobCompleteSave');if(button.disabled)return;button.disabled=true;
+  try{
+    const id=jobCloseId,report=$('mJobReport').value.trim(),date=$('mJobCompletedDate').value,owner=uid(),materials=$('mJobMaterials').value.trim(),receivedBy=$('mJobReceivedBy').value.trim();
+    if(!id||!report||!date||date>localDay())throw Error('Indica el informe y una fecha de culminación válida.');
+    const photos=await photoEvidence([...$('mJobPhotos').files]);if(uid()!==owner)throw Error('La sesión cambió.');const ref=docRef('services',id);
+    await runTransaction(db,async tx=>{const snap=await tx.get(ref);if(!snap.exists())throw Error('El trabajo ya no existe.');const fresh={...snap.data(),id};assertJobAction(fresh,'complete',state.invoices);
+      tx.update(ref,{status:'Completado',completion:{date,report,materials,receivedBy,teamId:fresh.teamId||'',teamName:fresh.teamName||'',photos},completedAt:serverTimestamp(),updatedAt:serverTimestamp()});});
+    $('mJobCompletion').hidden=true;jobCloseId='';jobsFilter='done';renderServices();showMobileNotice('Trabajo completado. Ya puedes facturarlo.','ok');
+  }catch(err){showMobileNotice(firebaseMessage(err),'danger');}finally{button.disabled=false;}
+});
+document.addEventListener('click',async e=>{
+  const filter=e.target.closest('[data-job-filter]');if(filter){jobsFilter=filter.dataset.jobFilter;renderServices();return;}
+  const candidate=e.target.closest('[data-job-calendar-index]');if(candidate){const event=calendarEvents[Number(candidate.dataset.jobCalendarIndex)];if(event)openJobForm({event});return;}
+  const follow=e.target.closest('[data-job-followup]');if(follow){const f=state.followups.find(x=>x.id===follow.dataset.jobFollowup);if(f)openJobForm({clientId:f.clientId,followup:f});return;}
+  const client=e.target.closest('[data-job-client]');if(client){const c=clientBy(client.dataset.jobClient);openJobForm({clientId:c.id,request:c.oasisServiceRequest});return;}
+  const b=e.target.closest('[data-job-action]');if(!b)return;const job=state.services.find(s=>s.id===b.dataset.jobId),action=b.dataset.jobAction;if(!job)return;
+  try{assertJobAction(job,action,state.invoices);
+    if(action==='edit'){openJobForm({job});return;}
+    if(action==='complete'){openJobCompletion(job);return;}
+    if(action==='invoice'){startInvoiceForJob(job);return;}
+    if(action==='cancel'&&!confirm('¿Cancelar este trabajo? Quedará en el historial.'))return;
+    b.disabled=true;const ref=docRef('services',job.id);
+    await runTransaction(db,async tx=>{const snap=await tx.get(ref);if(!snap.exists())throw Error('El trabajo ya no existe.');assertJobAction({...snap.data(),id:job.id},action,state.invoices);tx.update(ref,action==='start'?{status:'En proceso',startedAt:serverTimestamp(),updatedAt:serverTimestamp()}:{status:'Cancelado',cancelledAt:serverTimestamp(),updatedAt:serverTimestamp()});});
+    showMobileNotice(action==='start'?'Trabajo iniciado.':'Trabajo cancelado.','ok');
+  }catch(err){showMobileNotice(firebaseMessage(err),'danger');}finally{b.disabled=false;}
+});
 
 // Search clients without opening a long native select menu.
 let returnClientPicker=null;
@@ -1514,7 +1654,7 @@ document.addEventListener('click',e=>{
   const add=e.target.closest('[data-add-client]');
   if(add){returnClientPicker=add.dataset.addClient;switchTab('mClients');$('mNewClientPanel').open=true;$('mClientName').focus({preventScroll:true});$('mNewClientPanel').scrollIntoView({block:'start',behavior:'smooth'});return;}
   if(!e.target.closest('.client-picker'))for(const id of ['mInvClient','mFollowClient']){$(id+'Results').hidden=true;$(id+'Search').setAttribute('aria-expanded','false');}
-  const agenda=e.target.closest('[data-agenda-filter]');if(agenda){agendaFilter=agenda.dataset.agendaFilter;document.querySelectorAll('[data-agenda-filter]').forEach(b=>b.classList.toggle('active',b===agenda));renderMobileTools();}
+  const agenda=e.target.closest('[data-agenda-filter]');if(agenda){agendaFilter=agenda.dataset.agendaFilter;document.querySelectorAll('[data-agenda-filter]').forEach(b=>b.classList.toggle('active',b===agenda));jobsFilter=agendaFilter==='next'?'upcoming':agendaFilter;switchTab('mServices');renderServices();}
   const history=e.target.closest('[data-client-history]');if(history){$('mHistorySearch').value=clientBy(history.dataset.clientHistory).name||'';renderHistory();switchTab('mHistory');}
 });
 let agendaFilter='next';
@@ -1522,7 +1662,7 @@ function renderMobileTools(){
   mobileStripe.render();
   const now=today(),end=plusDays(7);
   const services=sorted(state.services).filter(s=>!['Completado','Completada','Cancelado','Cancelada','Facturado'].includes(s.status||s.fields?.[3]||'')).filter(s=>agendaFilter==='today'?s.date===now:agendaFilter==='overdue'?s.date&&s.date<now:s.date>=now&&s.date<=end).reverse();
-  $('mAgendaList').innerHTML=services.length?services.map(s=>{const c=clientBy(s.clientId),address=c.address||c.city;return `<article class="row-card"><div class="top"><div><h4>${esc(s.clientName||c.name||'Cliente')}</h4><p>${esc(s.title||s.serviceType||'Servicio')}</p></div>${statusBadge(s.status||'Pendiente')}</div><p>${esc(s.date||'Sin fecha')} ${esc(s.time||'')}</p><p>${esc(address||'Sin dirección')}</p><div class="actions">${address?`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}" target="_blank" rel="noopener">Ver ruta</a>`:''}<button data-new-invoice-client="${esc(c.id||'')}" type="button">Facturar cliente</button></div></article>`;}).join(''):'<div class="empty">No hay trabajos en este periodo.</div>';
+  $('mAgendaList').innerHTML=services.length?services.map(s=>{const c=clientBy(s.clientId),address=c.address||c.city;return `<article class="row-card"><div class="top"><div><h4>${esc(s.clientName||c.name||'Cliente')}</h4><p>${esc(s.title||s.serviceType||'Servicio')}</p></div>${statusBadge(s.status||'Pendiente')}</div><p>${esc(s.date||'Sin fecha')} ${esc(s.time||'')}</p><p>${esc(address||'Sin dirección')}</p><div class="actions">${address?`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}" target="_blank" rel="noopener">Ver ruta</a>`:''}<button data-tab="mServices" type="button">Gestionar trabajos</button></div></article>`;}).join(''):'<div class="empty">No hay trabajos en este periodo.</div>';
   const q=normalizeClientSearch($('mReceivableSearch').value);
   const invoices=sorted(state.invoices).filter(i=>!['Cancelada','Borrador'].includes(invoiceStatus(i))&&invoiceBalance(i)>0);
   $('mReceivableTotal').textContent=money(invoices.reduce((a,i)=>a+invoiceBalance(i),0))+' pendiente · '+invoices.length+' facturas';
