@@ -18,7 +18,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from
 import { getFirestore, collection, doc, getDoc, getDocsFromServer, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, runTransaction, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
-const APP_VERSION = 'v165-jobs';
+const APP_VERSION = 'v166-jobs';
 let invoiceJobId='';
 let importedRequest = null;
 let deferredInstallPrompt = null;
@@ -176,7 +176,9 @@ document.addEventListener('click', async e => {
       const c=clientBy($('mInvClient').value),s=rewardsState(c,state.invoices,state.payments,rewardsToday());
       if(invoiceLines.some(l=>String(l.description||'').startsWith('Oasis Rewards ·')))throw Error('Ya añadiste las partidas de fidelidad.');
       const lines=rewardsAsk(s);if(!lines.length)return;
-      invoiceLines=invoiceLines.filter(l=>String(l.description||'').trim()||Number(l.price));
+      const replaceJobMaintenance=Boolean(invoiceJobId&&invoiceLines.some(l=>l.laborCategory==='maintenance'));
+      if(replaceJobMaintenance&&!confirm('¿Sustituir las partidas de mantenimiento de la orden por las tarifas de Oasis Rewards? Las demás partidas se conservarán.'))return;
+      invoiceLines=invoiceLines.filter(l=>(!replaceJobMaintenance||l.laborCategory!=='maintenance')&&(String(l.description||'').trim()||Number(l.price)));
       invoiceLines.push(...lines.map(l=>({...newLine(l.description,l.qty,l.price),laborCategory:l.laborCategory})));
       $('mInvType').value='Mantenimiento';renderInvoiceLines();
     }catch(err){showMobileNotice(err.message,'warn');}

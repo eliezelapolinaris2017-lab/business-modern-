@@ -41,5 +41,7 @@ already=true;writes.length=0;await assert.rejects(fn({clientId:'client'},[],null
 test('all UI identifiers and PWA version references exist',()=>{
 const html=fs.readFileSync(new URL('../mobile.html',import.meta.url),'utf8'),js=fs.readFileSync(new URL('../mobile.js',import.meta.url),'utf8'),sw=fs.readFileSync(new URL('../sw.js',import.meta.url),'utf8');
 for(const [,id] of js.matchAll(/\$\('(mJob[^']+)'\)/g))assert.ok(html.includes('id="'+id+'"'),id);
-assert.match(html,/mobile\.js\?v=165-jobs/);assert.match(sw,/mobile-jobs\.js\?v=1/);assert.match(sw,/mobile-jobs\.css\?v=1/);
+assert.match(html,/mobile\.js\?v=166-jobs/);assert.match(sw,/mobile-jobs\.js\?v=1/);assert.match(sw,/mobile-jobs\.css\?v=1/);
 });
+
+test('Rewards replaces linked maintenance instead of double charging',()=>{const js=fs.readFileSync(new URL('../mobile.js',import.meta.url),'utf8');assert.match(js,/replaceJobMaintenance=Boolean\(invoiceJobId/);assert.match(js,/!replaceJobMaintenance\|\|l.laborCategory!==.maintenance./);});
